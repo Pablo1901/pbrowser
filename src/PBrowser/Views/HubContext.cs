@@ -10,6 +10,7 @@ public sealed class HubContext
     public required Func<XamlRoot?> GetXamlRoot { get; init; }
     public required Action<string, NoticeKind> Notify { get; init; }
     public required Action<string> NavigateInCurrentTab { get; init; }
+    public required Action<string> OpenNewTab { get; init; }
     public required Action<string, string> CopyText { get; init; }
     public required Action VaultStateChanged { get; init; }
     public required Action SettingsChanged { get; init; }

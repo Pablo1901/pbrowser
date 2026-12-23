@@ -602,6 +602,7 @@ public sealed partial class MainWindow
             GetXamlRoot = () => _root.XamlRoot,
             Notify = (message, kind) => ShowNotice(message, kind),
             NavigateInCurrentTab = url => NavigateInActiveTab(url),
+            OpenNewTab = url => OpenNewTab(url, background: false),
             CopyText = (text, message) => CopyToClipboardWithNotice(text, message),
             VaultStateChanged = OnVaultChanged,
             SettingsChanged = OnSettingsChanged,

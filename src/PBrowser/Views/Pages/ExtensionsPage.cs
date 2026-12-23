@@ -137,6 +137,37 @@ public sealed class ExtensionsPage : UserControl
         _ = LoadAsync();
     }
 
+    private void OpenExtensionSettings(BrowserExtensionItem extension)
+    {
+        try
+        {
+            var folder = ExtensionManifest.FindInstalledFolder(
+                _context.Services.Paths.ExtensionsFolder,
+                extension.Id,
+                null);
+            var pages = folder is null ? ExtensionManifest.ExtensionPages.Empty : ExtensionManifest.ReadPages(folder);
+            var page = !string.IsNullOrWhiteSpace(pages.OptionsPage)
+                ? pages.OptionsPage
+                : pages.PopupPage;
+            if (string.IsNullOrWhiteSpace(page))
+            {
+                _context.Notify($"{extension.Name} has no settings page.", NoticeKind.Informational);
+                return;
+            }
+            if (!ExtensionStoreLinks.IsValidExtensionId(extension.Id))
+            {
+                _context.Notify($"{extension.Name} has no settings page.", NoticeKind.Informational);
+                return;
+            }
+            var url = $"chrome-extension://{extension.Id.Trim().ToLowerInvariant()}/{page}";
+            _context.OpenNewTab(url);
+        }
+        catch (Exception ex)
+        {
+            _context.Notify("Could not open extension settings: " + ex.Message, NoticeKind.Error);
+        }
+    }
+
     private async Task LoadAsync()
     {
         var request = ++_loadRequest;
@@ -295,6 +326,9 @@ public sealed class ExtensionsPage : UserControl
         if ((pinToolbar.IsChecked || pinSidebar.IsChecked) && pin.Content is FontIcon pinIcon)
             pinIcon.Foreground = Palette.AccentText;
         controls.Children.Add(pin);
+
+        var settings = Fluent.IconButton("\uE713", "Extension settings", (_, _) => OpenExtensionSettings(extension), 14, 32, 32);
+        controls.Children.Add(settings);
 
         var remove = Fluent.IconButton("\uE74D", "Remove extension", async (_, _) =>
         {
