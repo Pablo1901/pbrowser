@@ -79,13 +79,15 @@ public sealed partial class MainWindow
             _addressBarUserEditing = true;
             _addressBarHost.BorderBrush = Palette.Accent;
             _addressBarHost.Background = Palette.CardBackgroundStrong;
+            var wasShowingTitle = _addressBarShowingTitle;
             if (_addressBarShowingTitle)
             {
                 _updatingAddressBar = true;
                 try { _addressBar.Text = _addressBarUrl; } finally { _updatingAddressBar = false; }
                 _addressBarShowingTitle = false;
             }
-            _addressBar.SelectAll();
+            if (wasShowingTitle || string.Equals(_addressBar.Text, _addressBarUrl, StringComparison.Ordinal))
+                _addressBar.SelectAll();
         };
         _addressBar.LostFocus += (_, _) =>
         {
@@ -152,11 +154,41 @@ public sealed partial class MainWindow
         }
     }
 
-    private void ShowSuggestionsForInput(string text)
+    private async void ShowSuggestionsForInput(string text)
     {
         var items = BuildSuggestions(text);
         _suggestions.Clear();
         _suggestions.AddRange(items);
+        RenderSuggestionList();
+
+        var query = (text ?? "").Trim();
+        if (query.Length < 2)
+            return;
+        var fetched = await FetchSearchSuggestionsAsync(query);
+        if (fetched.Count == 0)
+            return;
+        if (!string.Equals((_addressBar.Text ?? "").Trim(), query, StringComparison.Ordinal))
+            return;
+        var seen = new HashSet<string>(_suggestions.Select(s => s.Title), StringComparer.OrdinalIgnoreCase);
+        foreach (var suggestion in fetched)
+        {
+            if (_suggestions.Count >= 12)
+                break;
+            if (seen.Add(suggestion))
+                _suggestions.Add(new SuggestionItem
+                {
+                    Title = suggestion,
+                    Subtitle = "Search suggestion",
+                    Glyph = "\uE721",
+                    Tag = "Search",
+                    Query = suggestion
+                });
+        }
+        RenderSuggestionList();
+    }
+
+    private void RenderSuggestionList()
+    {
         _suggestionsList.Items.Clear();
         _suggestionIndex = -1;
 
@@ -174,7 +206,6 @@ public sealed partial class MainWindow
             content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            // Website suggestions show the site's real icon when one exists.
             FrameworkElement icon;
             if (!string.IsNullOrEmpty(suggestion.Url) && UrlHelper.IsHttpUrl(suggestion.Url))
             {
@@ -225,29 +256,40 @@ public sealed partial class MainWindow
         KeepFocusInAddressBar();
     }
 
-    private void KeepFocusInAddressBar()
+    private static readonly System.Net.Http.HttpClient _searchSuggestionClient = new() { Timeout = TimeSpan.FromSeconds(3) };
+
+    private static async Task<List<string>> FetchSearchSuggestionsAsync(string query)
     {
-        // A WinUI windowed popup can take keyboard focus when it opens. While
-        // suggestions are open the address bar owns typing, so take focus back
-        // right away and again after the popup has finished opening.
-        void Refocus()
+        var results = new List<string>();
+        try
         {
-            if (!_suggestionsPopup.IsOpen)
-                return;
-            if (_addressBar.FocusState == FocusState.Unfocused)
+            var url = "https://suggestqueries.google.com/complete/search?client=firefox&q=" + Uri.EscapeDataString(query);
+            using var response = await _searchSuggestionClient.GetAsync(url).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+                return results;
+            var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+            using var document = System.Text.Json.JsonDocument.Parse(json);
+            if (document.RootElement.ValueKind != System.Text.Json.JsonValueKind.Array)
+                return results;
+            if (document.RootElement.GetArrayLength() < 2)
+                return results;
+            var array = document.RootElement[1];
+            if (array.ValueKind != System.Text.Json.JsonValueKind.Array)
+                return results;
+            foreach (var element in array.EnumerateArray())
             {
-                _addressBar.Focus(FocusState.Programmatic);
-                _addressBar.SelectionStart = _addressBar.Text.Length;
+                var value = element.GetString();
+                if (!string.IsNullOrWhiteSpace(value) && !results.Contains(value, StringComparer.OrdinalIgnoreCase))
+                    results.Add(value.Trim());
+                if (results.Count >= 6)
+                    break;
             }
         }
-
-        Refocus();
-        var queue = _addressBar.DispatcherQueue;
-        if (queue is not null)
+        catch
         {
-            queue.TryEnqueue(Refocus);
-            queue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, Refocus);
+            // Search suggestions are optional; never block the omnibox.
         }
+        return results;
     }
 
     private List<SuggestionItem> BuildSuggestions(string text)
@@ -345,15 +387,6 @@ public sealed partial class MainWindow
             });
         }
 
-        items.Add(new SuggestionItem
-        {
-            Title = $"Search for \"{Truncate(query, 60)}\"",
-            Subtitle = "Search with " + engine.Name,
-            Glyph = "\uE721",
-            Tag = engine.Name,
-            Query = query
-        });
-
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (isNavigation)
             seen.Add(UrlHelper.NormalizeForCompare(normalized));
@@ -390,6 +423,18 @@ public sealed partial class MainWindow
                     Url = history.Url
                 });
             }
+        }
+
+        if (items.Count < 9)
+        {
+            items.Add(new SuggestionItem
+            {
+                Title = $"Search for \"{Truncate(query, 60)}\"",
+                Subtitle = "Search with " + engine.Name,
+                Glyph = "\uE721",
+                Tag = engine.Name,
+                Query = query
+            });
         }
 
         return items;
