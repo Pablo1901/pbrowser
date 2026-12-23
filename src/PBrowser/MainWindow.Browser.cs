@@ -165,6 +165,7 @@ public sealed partial class MainWindow
                 UpdateNavigationButtons();
         };
         core.NewWindowRequested += (_, args) => OnNewWindowRequested(tab, args);
+        core.ContainsFullScreenElementChanged += (_, _) => OnContainsFullScreenElementChanged(tab, core);
         core.WebMessageReceived += (_, args) => OnWebMessageReceived(tab, args);
         core.DownloadStarting += (_, args) => OnDownloadStarting(tab, args);
         core.PermissionRequested += (_, args) => OnPermissionRequested(core, args);
@@ -845,6 +846,14 @@ public sealed partial class MainWindow
         {
             ShowNotice("Could not fill the saved login: " + ex.Message, NoticeKind.Error);
         }
+    }
+
+    private void OnContainsFullScreenElementChanged(BrowserTab tab, CoreWebView2 core)
+    {
+        if (!ReferenceEquals(tab, _activeTab))
+            return;
+        _webFullScreen = core.ContainsFullScreenElement;
+        ApplyFullScreenState();
     }
 
     private void HandleCredentialSubmitted(BrowserTab tab, JsonElement payload)

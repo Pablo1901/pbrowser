@@ -140,6 +140,8 @@ public sealed partial class MainWindow : Window
     private string _addressBarUrl = "";
     private bool _addressBarShowingTitle;
     private bool _isFullScreen;
+    private bool _userFullScreen;
+    private bool _webFullScreen;
     private bool _isClosing;
     private string _activeBackdrop = "Solid";
     private string _appliedChromeSignature = "";

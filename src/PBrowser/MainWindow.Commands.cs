@@ -169,7 +169,21 @@ public sealed partial class MainWindow
 
     private void ToggleFullScreen()
     {
-        var target = !_isFullScreen;
+        _userFullScreen = !_userFullScreen;
+        ApplyFullScreenState();
+    }
+
+    private void ApplyFullScreenState()
+    {
+        var target = _userFullScreen || _webFullScreen;
+        if (target == _isFullScreen)
+        {
+            UpdateChromeVisibility();
+            ApplyPageFrame();
+            RefreshBookmarksBar();
+            UpdateStatusBar();
+            return;
+        }
         try
         {
             AppWindow.SetPresenter(target ? Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen : Microsoft.UI.Windowing.AppWindowPresenterKind.Overlapped);

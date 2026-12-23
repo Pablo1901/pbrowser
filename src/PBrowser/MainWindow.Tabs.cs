@@ -384,6 +384,8 @@ public sealed partial class MainWindow
         UpdateChromeVisibility();
 
         _activeTab = tab;
+        _webFullScreen = tab.WebView?.CoreWebView2?.ContainsFullScreenElement ?? false;
+        ApplyFullScreenState();
         UpdateTabStripAppearance();
         try { tab.Root?.StartBringIntoView(); } catch { }
         ResumeDeferredTab(tab);
