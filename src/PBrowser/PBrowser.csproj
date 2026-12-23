@@ -1,0 +1,67 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <RootNamespace>PBrowser</RootNamespace>
+    <AssemblyName>PBrowser</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\PBrowser.ico</ApplicationIcon>
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <UseWinUI>true</UseWinUI>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Version>1.0.0</Version>
+    <Product>PBrowser</Product>
+    <AssemblyTitle>PBrowser</AssemblyTitle>
+    <Description>PBrowser - a Windows-native Chromium browser built with WinUI 3 and WebView2.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.9457" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PBrowser.Core\PBrowser.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="Assets\**">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <!-- Fallback for the window icon when Assets\PBrowser.ico is missing from an installed copy. -->
+    <EmbeddedResource Include="Assets\PBrowser.ico" LogicalName="PBrowser.Assets.PBrowser.ico" />
+  </ItemGroup>
+
+  <!--
+    `dotnet publish` of an unpackaged WinUI 3 app does not copy the app resource
+    index (PBrowser.pri) that MRT Core generates during build. Without that file
+    next to PBrowser.exe, XamlControlsResources fails to load at startup and the
+    published app exits before it shows a window. Add the generated PRI to the
+    publish list explicitly.
+  -->
+  <Target Name="PBrowserIncludeProjectPriInPublish"
+          AfterTargets="ComputeResolvedFilesToPublishList"
+          DependsOnTargets="_GenerateProjectPriFile"
+          Condition="'$(AppxGeneratePriEnabled)' == 'true'">
+    <Error Condition="!Exists('$(ProjectPriFullPath)')"
+           Text="The app resource index '$(ProjectPriFullPath)' was not generated. PBrowser cannot start without it." />
+    <ItemGroup>
+      <ResolvedFileToPublish Include="$(ProjectPriFullPath)">
+        <RelativePath>$(ProjectPriFileName)</RelativePath>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+
+</Project>

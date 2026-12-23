@@ -1,0 +1,18 @@
+# Build output
+bin/
+obj/
+
+# IDE and user files
+.vs/
+*.user
+*.suo
+*.DotSettings.user
+
+# Local tools and caches (not part of the project)
+.tools/
+.cache/
+.mono/
+
+# Build and installer artifacts
+artifacts/
+src/PBrowser.Setup/Payload/

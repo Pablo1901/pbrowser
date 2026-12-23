@@ -1,0 +1,1126 @@
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Windows.ApplicationModel.DataTransfer;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using PBrowser.Core.Models;
+using PBrowser.Core.Services;
+using PBrowser.Ui;
+using PBrowser.Views;
+using PBrowser.Views.Pages;
+using Windows.System;
+using HubSection = PBrowser.Views.HubSection;
+
+namespace PBrowser;
+
+public sealed partial class MainWindow
+{
+    // ------------------------------------------------------------------
+    // Tab lifecycle
+    // ------------------------------------------------------------------
+
+    private void CreateInitialTab(string? initialUrl)
+    {
+        RefreshBookmarksBar();
+        ApplyPageFrame();
+        var settings = _services.Settings.Current;
+
+        // An address passed on the command line always wins.
+        if (!_isPrivateWindow && !string.IsNullOrWhiteSpace(initialUrl) && UrlHelper.IsHttpUrl(initialUrl))
+        {
+            var explicitTab = CreateTabInternal(false);
+            ActivateTab(explicitTab, focusAddress: false);
+            _ = NavigateInTabAsync(explicitTab, UrlHelper.CanonicalizeHttpUrl(initialUrl!));
+            return;
+        }
+
+        if (!_isPrivateWindow && settings.StartupBehavior == BrowserSettings.StartupContinue)
+        {
+            var urls = _services.Sessions.Load();
+            if (urls.Count > 0)
+            {
+                var first = CreateTabInternal(false);
+                ActivateTab(first, focusAddress: false);
+                _ = NavigateInTabAsync(first, urls[0]);
+                // Background tabs wait for their first activation before a
+                // WebView is created, so a large session stays light.
+                for (var i = 1; i < urls.Count; i++)
+                    CreateDeferredTab(urls[i]);
+                return;
+            }
+        }
+
+        if (!_isPrivateWindow && settings.StartupBehavior == BrowserSettings.StartupOpenPage && UrlHelper.IsHttpUrl(settings.StartupUrl))
+        {
+            var pageTab = CreateTabInternal(false);
+            ActivateTab(pageTab, focusAddress: false);
+            _ = NavigateInTabAsync(pageTab, settings.StartupUrl);
+            return;
+        }
+
+        var tab = CreateTabInternal(_isPrivateWindow);
+        ActivateTab(tab, focusAddress: true);
+    }
+
+    private void NewTab()
+    {
+        CloseHub();
+        var tab = CreateTabInternal(_isPrivateWindow);
+        ActivateTab(tab, focusAddress: true);
+    }
+
+    private BrowserTab CreateTabInternal(bool isPrivate)
+    {
+        var tab = new BrowserTab
+        {
+            IsPrivate = isPrivate,
+            Kind = BrowserTabKind.NewTab,
+            Title = "New tab",
+            Url = ""
+        };
+        BuildTabVisual(tab);
+        _tabs.Add(tab);
+        UpdateTabVisual(tab);
+        UpdateTabStripAppearance();
+        UpdateTitleBarPassthrough();
+        ScheduleSessionSave();
+        return tab;
+    }
+
+    /// <summary>Adds a web tab that loads when it is opened for the first time.</summary>
+    private BrowserTab CreateDeferredTab(string url)
+    {
+        var tab = CreateTabInternal(false);
+        tab.Kind = BrowserTabKind.Web;
+        tab.Url = url;
+        var host = UrlHelper.GetDisplayHost(url);
+        tab.Title = host.Length > 0 ? host : "Loading…";
+        tab.IsDeferredLoad = true;
+        UpdateTabVisual(tab);
+        UpdateTabStripAppearance();
+        return tab;
+    }
+
+    private void ResumeDeferredTab(BrowserTab tab)
+    {
+        if (!tab.IsDeferredLoad)
+            return;
+        tab.IsDeferredLoad = false;
+        if (tab.Kind == BrowserTabKind.Web && !string.IsNullOrWhiteSpace(tab.Url) && tab.WebView is null)
+            _ = NavigateInTabAsync(tab, tab.Url);
+    }
+
+    /// <summary>Opens a web address in a new tab, in front or in the background.</summary>
+    private BrowserTab OpenNewTab(string? url, bool background)
+    {
+        CloseHub();
+        var tab = CreateTabInternal(_isPrivateWindow);
+        if (!string.IsNullOrWhiteSpace(url))
+        {
+            if (background && _activeTab is not null)
+            {
+                tab.Kind = BrowserTabKind.Web;
+                tab.Url = url;
+                var host = UrlHelper.GetDisplayHost(url);
+                tab.Title = host.Length > 0 ? host : "Loading…";
+                tab.IsDeferredLoad = true;
+                UpdateTabVisual(tab);
+                UpdateTabStripAppearance();
+                UpdateTitleBarPassthrough();
+                return tab;
+            }
+            ActivateTab(tab, focusAddress: false);
+            _ = NavigateInTabAsync(tab, url);
+            return tab;
+        }
+        ActivateTab(tab, focusAddress: true);
+        return tab;
+    }
+
+    /// <summary>Fills a newly created window with the single tab moved out of another window.</summary>
+    internal void OpenTransferredTab(BrowserTabKind kind, string? url, SettingsSection section)
+    {
+        RefreshBookmarksBar();
+        if (kind == BrowserTabKind.Settings)
+        {
+            OpenSettingsTab(section);
+            return;
+        }
+
+        var tab = CreateTabInternal(_isPrivateWindow);
+        ActivateTab(tab, focusAddress: kind == BrowserTabKind.NewTab);
+        if (kind == BrowserTabKind.Web && !string.IsNullOrWhiteSpace(url))
+            _ = NavigateInTabAsync(tab, url);
+    }
+
+    private void BuildTabVisual(BrowserTab tab)
+    {
+        // Edge-style tab: a floating rounded chip when active, flat text when not.
+        var root = new Border
+        {
+            Width = 200,
+            Height = 32,
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(1),
+            BorderBrush = _transparentBrush,
+            Background = _transparentBrush,
+            Margin = new Thickness(0, 4, 2, 4),
+            VerticalAlignment = VerticalAlignment.Center,
+            Tag = tab
+        };
+
+        var grid = new Grid { ColumnSpacing = 8 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        // Icon host: default glyph, or the site favicon when the page provides one.
+        var iconHost = new Grid
+        {
+            Width = 16,
+            Height = 16,
+            Margin = new Thickness(9, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var icon = Fluent.Icon("\uE7C3", 13, Palette.TextSecondary);
+        var favicon = new Image
+        {
+            Width = 16,
+            Height = 16,
+            Stretch = Stretch.Uniform,
+            Visibility = Visibility.Collapsed
+        };
+        iconHost.Children.Add(icon);
+        iconHost.Children.Add(favicon);
+        Grid.SetColumn(iconHost, 0);
+        grid.Children.Add(iconHost);
+
+        var title = Fluent.Text("New tab", 12, null, Palette.TextSecondary, ellipsis: true);
+        Grid.SetColumn(title, 1);
+        grid.Children.Add(title);
+
+        var close = Fluent.IconButton("\uE711", "Close tab", (_, _) => CloseTab(tab), 8, 20, 20, 4, null, Palette.TextSecondary);
+        close.Margin = new Thickness(0, 0, 6, 0);
+        close.Tapped += (_, e) => e.Handled = true;
+        Grid.SetColumn(close, 2);
+        grid.Children.Add(close);
+
+        root.Child = grid;
+        root.Tapped += (_, e) =>
+        {
+            // A drag that starts on a tab moves the window; it must not also
+            // activate the tab when the button is released. The flag applies to
+            // this one gesture only and is cleared by the next press or tap.
+            if (_isClosing || _suppressNextTabTap)
+            {
+                _suppressNextTabTap = false;
+                e.Handled = true;
+                return;
+            }
+            ActivateTab(tab);
+            e.Handled = true;
+        };
+        // The title-bar passthrough rects follow the tab's layout. A tab that
+        // is still waiting for its first layout has no rect yet; refresh when
+        // it is loaded and when its bounds change.
+        root.Loaded += (_, _) => UpdateTitleBarPassthrough();
+        root.SizeChanged += (_, _) => UpdateTitleBarPassthrough();
+        root.PointerEntered += (_, _) =>
+        {
+            tab.IsHovered = true;
+            UpdateTabStripAppearance();
+        };
+        root.PointerExited += (_, _) =>
+        {
+            tab.IsHovered = false;
+            UpdateTabStripAppearance();
+        };
+        // handledEventsToo keeps the wheel-click shortcut working when the
+        // click lands on a child that already handled the pointer press.
+        root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
+        {
+            var properties = e.GetCurrentPoint(root).Properties;
+            if (properties.IsMiddleButtonPressed)
+            {
+                CloseTab(tab);
+                e.Handled = true;
+            }
+            else if (properties.IsRightButtonPressed)
+            {
+                ShowTabContextMenu(tab);
+                e.Handled = true;
+            }
+        }), handledEventsToo: true);
+        // Tab drag: reorder in the strip, or pull the tab out to a new window.
+        // See MainWindow.TitleBar.cs.
+        root.AddHandler(
+            UIElement.PointerPressedEvent,
+            new PointerEventHandler((_, e) => TabDrag_PointerPressed(tab, root, e)),
+            handledEventsToo: true);
+        root.AddHandler(
+            UIElement.PointerReleasedEvent,
+            new PointerEventHandler((_, e) => TabDrag_PointerReleased(tab, e)),
+            handledEventsToo: true);
+
+        tab.Root = root;
+        tab.IconHost = iconHost;
+        tab.TabIcon = icon;
+        tab.FaviconImage = favicon;
+        tab.TitleText = title;
+        tab.CloseButton = close;
+
+        // The new-tab "+" button is always the last child of the strip.
+        var insertIndex = Math.Max(0, _tabPanel.Children.Count - 1);
+        _tabPanel.Children.Insert(insertIndex, root);
+    }
+
+    private void UpdateTabVisual(BrowserTab tab)
+    {
+        var hasFavicon = tab.Kind == BrowserTabKind.Web && tab.FaviconImage?.Source is not null;
+        if (tab.TabIcon is not null)
+        {
+            tab.TabIcon.Glyph = tab.Kind switch
+            {
+                BrowserTabKind.NewTab => tab.IsPrivate ? "\uE727" : "\uE7C3",
+                BrowserTabKind.Settings => "\uE713",
+                _ => "\uE774"
+            };
+            tab.TabIcon.Visibility = hasFavicon ? Visibility.Collapsed : Visibility.Visible;
+        }
+        if (tab.FaviconImage is not null)
+            tab.FaviconImage.Visibility = hasFavicon ? Visibility.Visible : Visibility.Collapsed;
+        if (tab.TitleText is not null)
+            tab.TitleText.Text = string.IsNullOrWhiteSpace(tab.Title) ? "New tab" : tab.Title;
+        if (tab.Root is not null)
+            ToolTipService.SetToolTip(tab.Root, tab.TitleText?.Text ?? "New tab");
+    }
+
+    private static void ClearFavicon(BrowserTab tab)
+    {
+        tab.FaviconUri = null;
+        if (tab.FaviconImage is not null)
+        {
+            tab.FaviconImage.Source = null;
+            tab.FaviconImage.Visibility = Visibility.Collapsed;
+        }
+        if (tab.TabIcon is not null)
+            tab.TabIcon.Visibility = Visibility.Visible;
+    }
+
+    private void UpdateTabStripAppearance()
+    {
+        foreach (var tab in _tabs)
+        {
+            if (tab.Root is null)
+                continue;
+
+            var active = ReferenceEquals(tab, _activeTab);
+            var highlighted = active || tab.IsHovered;
+            tab.Root.Background = active ? Palette.TabActive : tab.IsHovered ? Palette.TabHover : _transparentBrush;
+            tab.Root.BorderBrush = active ? Palette.TabStroke : _transparentBrush;
+
+            if (tab.TabIcon is not null)
+                tab.TabIcon.Foreground = highlighted ? Palette.TextPrimary : Palette.TextSecondary;
+            if (tab.TitleText is not null)
+            {
+                tab.TitleText.Foreground = highlighted ? Palette.TextPrimary : Palette.TextSecondary;
+                tab.TitleText.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
+            }
+            if (tab.CloseButton is not null)
+            {
+                // Keep the button's space reserved so titles do not shift on hover.
+                tab.CloseButton.Opacity = highlighted ? 1 : 0;
+                tab.CloseButton.IsHitTestVisible = highlighted;
+            }
+        }
+    }
+
+    private void ActivateTab(BrowserTab tab, bool focusAddress = false)
+    {
+        if (!_tabs.Contains(tab))
+            return;
+
+        if (_openHub is not null)
+        {
+            _openHub = null;
+            _hubView.Visibility = Visibility.Collapsed;
+        }
+
+        if (!ReferenceEquals(_activeTab, tab))
+            HideFindBar();
+        UpdateChromeVisibility();
+
+        _activeTab = tab;
+        UpdateTabStripAppearance();
+        try { tab.Root?.StartBringIntoView(); } catch { }
+        ResumeDeferredTab(tab);
+
+        ShowActiveTabSurface();
+        UpdateAddressBarFromTab(force: true);
+        UpdateNavigationButtons();
+        UpdateStatusBar();
+        UpdateVaultUi();
+        UpdateWindowTitle();
+        UpdateRailState();
+        UpdateMediaUi();
+
+        if (focusAddress)
+            FocusAddressBar(selectAll: true);
+        else
+            HideSuggestions();
+    }
+
+    private void UpdateWindowTitle()
+    {
+        var tab = _activeTab;
+        var name = tab?.Title;
+        var appName = tab?.IsPrivate == true || _isPrivateWindow ? "PBrowser InPrivate" : "PBrowser";
+        Title = string.IsNullOrWhiteSpace(name) || name is "New tab" or "Loading…"
+            ? appName
+            : $"{name} - {appName}";
+    }
+
+    private void ShowActiveTabSurface()
+    {
+        foreach (var tab in _tabs)
+        {
+            if (tab.WebView is not null)
+                tab.WebView.Visibility = Visibility.Collapsed;
+        }
+
+        if (_openHub is not null)
+        {
+            _newTabView.Visibility = Visibility.Collapsed;
+            HideSettingsView();
+            _hubView.Visibility = Visibility.Visible;
+            ApplyMemorySaver();
+            return;
+        }
+
+        _hubView.Visibility = Visibility.Collapsed;
+        var active = _activeTab;
+        if (active is null)
+        {
+            _newTabView.Visibility = Visibility.Collapsed;
+            HideSettingsView();
+            ApplyMemorySaver();
+            return;
+        }
+
+        if (active.Kind == BrowserTabKind.NewTab)
+        {
+            HideSettingsView();
+            _newTabView.Refresh(active.IsPrivate);
+            _newTabView.Visibility = Visibility.Visible;
+        }
+        else if (active.Kind == BrowserTabKind.Settings)
+        {
+            _newTabView.Visibility = Visibility.Collapsed;
+            var settingsView = EnsureSettingsView();
+            settingsView.ShowSection(active.SettingsSection);
+            settingsView.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            _newTabView.Visibility = Visibility.Collapsed;
+            HideSettingsView();
+            // A visible WebView resumes automatically when Memory Saver suspended it.
+            active.IsSuspended = false;
+            if (active.WebView is not null)
+                active.WebView.Visibility = Visibility.Visible;
+        }
+        ApplyMemorySaver();
+    }
+
+    private void UpdateNavigationButtons()
+    {
+        var tab = _activeTab;
+        var core = tab is { Kind: BrowserTabKind.Web } ? tab.WebView?.CoreWebView2 : null;
+
+        _backButton.IsEnabled = _openHub is not null || (core?.CanGoBack ?? false);
+        _forwardButton.IsEnabled = _openHub is null && (core?.CanGoForward ?? false);
+        _reloadButton.IsEnabled = _openHub is null && tab is { Kind: BrowserTabKind.Web } && core is not null;
+        if (_homeButton is not null)
+            _homeButton.IsEnabled = _openHub is not null || tab is { Kind: BrowserTabKind.Web } or { Kind: BrowserTabKind.Settings };
+
+        var loading = _openHub is null && tab is { IsLoading: true };
+        _reloadGlyph.Glyph = loading ? "\uE711" : "\uE72C";
+        ToolTipService.SetToolTip(_reloadButton, loading ? "Stop loading" : "Reload (Ctrl+R)");
+        _loadingBar.Visibility = loading ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void UpdateStatusBar()
+    {
+        if (_statusBar is null)
+            return;
+
+        if (_isFullScreen || _openHub is not null)
+        {
+            _statusBar.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var tab = _activeTab;
+        if (tab is { Kind: BrowserTabKind.Web, IsLoading: true })
+        {
+            _statusText.Text = "Loading " + UrlHelper.GetDisplayHost(tab.Url) + "…";
+            _zoomText.Text = $"{Math.Round(tab.ZoomFactor * 100)}%";
+            _statusBar.Visibility = Visibility.Visible;
+            return;
+        }
+
+        if (tab is { Kind: BrowserTabKind.Web } && Math.Abs(tab.ZoomFactor - 1.0) > 0.001)
+        {
+            _statusText.Text = "Zoom";
+            _zoomText.Text = $"{Math.Round(tab.ZoomFactor * 100)}%";
+            _statusBar.Visibility = Visibility.Visible;
+            return;
+        }
+
+        _statusBar.Visibility = Visibility.Collapsed;
+    }
+
+    // ------------------------------------------------------------------
+    // Closing tabs
+    // ------------------------------------------------------------------
+
+    private void CloseActiveTab()
+    {
+        if (_activeTab is not null)
+            CloseTab(_activeTab);
+    }
+
+    private void CloseTab(BrowserTab tab)
+    {
+        var index = _tabs.IndexOf(tab);
+        if (index < 0)
+            return;
+
+        var wasActive = ReferenceEquals(tab, _activeTab);
+        if (!tab.IsPrivate && tab.Kind == BrowserTabKind.Web && UrlHelper.IsHttpUrl(tab.Url))
+        {
+            _closedTabs.Push(new ClosedTab(tab.Url, tab.Title));
+            if (_closedTabs.Count > 20)
+            {
+                var keep = _closedTabs.Take(20).Reverse().ToList();
+                _closedTabs.Clear();
+                foreach (var item in keep)
+                    _closedTabs.Push(item);
+            }
+        }
+
+        _tabs.Remove(tab);
+        // A WebView with a running download stays hidden until the download
+        // completes or is cancelled, so closing the tab does not stop it.
+        if (HasActiveDownloadsForTab(tab.Id))
+            DetachWebViewForDownload(tab);
+        else
+            DetachWebView(tab);
+        if (tab.Root is not null)
+            _tabPanel.Children.Remove(tab.Root);
+        UpdateTitleBarPassthrough();
+        UpdateMediaUi();
+        ScheduleSessionSave();
+
+        if (_tabs.Count == 0)
+        {
+            if (_isClosing)
+                return;
+            var fresh = CreateTabInternal(_isPrivateWindow);
+            ActivateTab(fresh, focusAddress: true);
+            return;
+        }
+
+        if (wasActive)
+        {
+            var next = _tabs[Math.Min(index, _tabs.Count - 1)];
+            ActivateTab(next, focusAddress: next.Kind == BrowserTabKind.NewTab);
+        }
+        else
+        {
+            UpdateTabStripAppearance();
+        }
+    }
+
+    private void CloseOtherTabs(BrowserTab keep)
+    {
+        if (!_tabs.Contains(keep))
+            return;
+
+        var previousActive = _activeTab;
+        foreach (var tab in _tabs.Where(t => !ReferenceEquals(t, keep)).ToList())
+        {
+            if (ReferenceEquals(tab, previousActive))
+                _activeTab = keep;
+            CloseTab(tab);
+        }
+        ActivateTab(keep);
+    }
+
+    private void DuplicateTab(BrowserTab tab)
+    {
+        if (tab.Kind == BrowserTabKind.Settings)
+        {
+            OpenSettingsTab(tab.SettingsSection);
+            return;
+        }
+        if (tab.Kind == BrowserTabKind.NewTab || !UrlHelper.IsHttpUrl(tab.Url))
+        {
+            NewTab();
+            return;
+        }
+        CloseHub();
+        var copy = CreateTabInternal(tab.IsPrivate);
+        ActivateTab(copy, focusAddress: false);
+        _ = NavigateInTabAsync(copy, tab.Url);
+    }
+
+    private void ReopenClosedTab()
+    {
+        if (_closedTabs.Count == 0)
+        {
+            ShowNotice("There are no recently closed tabs to reopen.", NoticeKind.Informational);
+            return;
+        }
+
+        var closed = _closedTabs.Pop();
+        CloseHub();
+        var tab = CreateTabInternal(_isPrivateWindow);
+        ActivateTab(tab, focusAddress: false);
+        _ = NavigateInTabAsync(tab, closed.Url);
+    }
+
+    /// <summary>
+    /// Adds a tab moved from another window at a place in this window's tab
+    /// strip and makes it the active tab of this window.
+    /// </summary>
+    internal void AcceptDroppedTab(BrowserTabKind kind, string? url, SettingsSection section, int index)
+    {
+        try { Activate(); } catch { }
+        CloseHub();
+
+        if (kind == BrowserTabKind.Settings)
+        {
+            OpenSettingsTab(section);
+            var settingsTab = _tabs.FirstOrDefault(t => t.Kind == BrowserTabKind.Settings);
+            if (settingsTab is not null)
+                MoveTabToIndex(settingsTab, Math.Clamp(index, 0, _tabs.Count - 1));
+            UpdateTitleBarPassthrough();
+            return;
+        }
+
+        var tab = CreateTabInternal(_isPrivateWindow);
+        MoveTabToIndex(tab, Math.Clamp(index, 0, _tabs.Count - 1));
+        ActivateTab(tab, focusAddress: kind == BrowserTabKind.NewTab);
+        if (kind == BrowserTabKind.Web && !string.IsNullOrWhiteSpace(url))
+            _ = NavigateInTabAsync(tab, url);
+        UpdateTitleBarPassthrough();
+    }
+
+    private void ShowTabContextMenu(BrowserTab tab)
+    {
+        if (tab.Root is null)
+            return;
+
+        var flyout = new MenuFlyout();
+        AddFlyoutItem(flyout, "New tab", "\uE710", () => NewTab(), shortcut: "Ctrl+T");
+        AddFlyoutItem(flyout, "Reload", "\uE72C", () => ReloadTab(tab), enabled: tab.Kind == BrowserTabKind.Web, shortcut: "Ctrl+R");
+        AddFlyoutItem(flyout, "Duplicate", "\uE8C8", () => DuplicateTab(tab), enabled: tab.Kind == BrowserTabKind.Web);
+        AddFlyoutItem(flyout, "Close tab", "\uE711", () => CloseTab(tab), shortcut: "Ctrl+W");
+        AddFlyoutItem(flyout, "Close other tabs", "\uE711", () => CloseOtherTabs(tab), enabled: _tabs.Count > 1);
+        flyout.Items.Add(new MenuFlyoutSeparator());
+        AddFlyoutItem(flyout, "Reopen closed tab", "\uE7A7", ReopenClosedTab, enabled: _closedTabs.Count > 0, shortcut: "Ctrl+Shift+T");
+        flyout.ShowAt(tab.Root);
+    }
+
+    private static MenuFlyoutItem AddFlyoutItem(MenuFlyout flyout, string text, string glyph, Action action, bool enabled = true, string? shortcut = null)
+    {
+        var item = new MenuFlyoutItem
+        {
+            Text = text,
+            IsEnabled = enabled,
+            Icon = Fluent.Icon(glyph, 14, Palette.TextPrimary),
+            KeyboardAcceleratorTextOverride = shortcut ?? ""
+        };
+        item.Click += (_, _) => action();
+        flyout.Items.Add(item);
+        return item;
+    }
+
+    private void DetachWebView(BrowserTab tab)
+    {
+        var webView = tab.WebView;
+        tab.WebView = null;
+        if (webView is null)
+            return;
+        try
+        {
+            _webViewHost.Children.Remove(webView);
+            webView.Close();
+        }
+        catch { }
+    }
+
+    private void ReloadTab(BrowserTab tab)
+    {
+        if (tab.Kind == BrowserTabKind.Web && tab.WebView?.CoreWebView2 is { } core && _tabs.Contains(tab))
+            core.Reload();
+    }
+
+    // ------------------------------------------------------------------
+    // New tab page / home / hub
+    // ------------------------------------------------------------------
+
+    private void GoHome()
+    {
+        CloseHub();
+        var tab = _activeTab;
+        if (tab is null)
+            return;
+
+        if (tab.Kind is BrowserTabKind.Web or BrowserTabKind.Settings)
+        {
+            tab.Kind = BrowserTabKind.NewTab;
+            tab.Url = "";
+            tab.Title = "New tab";
+            tab.IsLoading = false;
+            UpdateTabVisual(tab);
+            UpdateTabStripAppearance();
+        }
+
+        ShowActiveTabSurface();
+        UpdateAddressBarFromTab(force: true);
+        UpdateNavigationButtons();
+        UpdateStatusBar();
+        UpdateVaultUi();
+        UpdateWindowTitle();
+        UpdateRailState();
+    }
+
+    private void OpenHub(HubSection section)
+    {
+        _openHub = section;
+        HideFindBar();
+        _hubView.ShowSection(section);
+        ShowActiveTabSurface();
+        UpdateChromeVisibility();
+        UpdateRailState();
+        UpdateNavigationButtons();
+        UpdateStatusBar();
+        UpdateAddressBarFromTab(force: true);
+    }
+
+    private void CloseHub()
+    {
+        if (_openHub is null)
+            return;
+
+        _openHub = null;
+        _hubView.Visibility = Visibility.Collapsed;
+        RefreshBookmarksBar();
+        ShowActiveTabSurface();
+        UpdateChromeVisibility();
+        UpdateRailState();
+        UpdateNavigationButtons();
+        UpdateStatusBar();
+        UpdateAddressBarFromTab(force: true);
+    }
+
+    private void UpdateRailState()
+    {
+        var hubOpen = _openHub is not null;
+        var newTabActive = !hubOpen && _activeTab is { Kind: BrowserTabKind.NewTab };
+        var settingsActive = !hubOpen && _activeTab is { Kind: BrowserTabKind.Settings };
+        if (_railNewTabButton is not null)
+            SetRailButtonState(_railNewTabButton, newTabActive);
+        if (_railSettingsButton is not null)
+            SetRailButtonState(_railSettingsButton, settingsActive);
+
+        foreach (var pair in _railButtons)
+            SetRailButtonState(pair.Value.Button, hubOpen && _openHub == pair.Key);
+    }
+
+    private void SetRailButtonState(Button button, bool active)
+    {
+        var icon = button.Content as FontIcon;
+        button.Background = active ? Palette.AccentSubtle : _transparentBrush;
+        if (icon is not null)
+            icon.Foreground = active ? Palette.AccentText : Palette.TextSecondary;
+    }
+
+    private void RefreshNewTabIfVisible()
+    {
+        if (_openHub is null && _activeTab is { Kind: BrowserTabKind.NewTab } tab && _newTabView.Visibility == Visibility.Visible)
+            _newTabView.Refresh(tab.IsPrivate);
+    }
+
+    // ------------------------------------------------------------------
+    // Bookmarks bar
+    // ------------------------------------------------------------------
+
+    private void RefreshBookmarksBar()
+    {
+        var show = _services.Settings.Current.ShowBookmarksBar && !_isFullScreen;
+        _bookmarksBar.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        var frameOn = _services.Settings.Current.ShowPageFrame && !_isFullScreen;
+        // When the rounded frame is on, it is the only line around the page, so
+        // hide the bookmarks bar border and the full-width chrome divider.
+        _bookmarksBar.BorderThickness = (!frameOn && show) ? new Thickness(0, 0, 0, 1) : new Thickness(0);
+        _chromeDivider.Visibility = (!frameOn && !show) ? Visibility.Visible : Visibility.Collapsed;
+        if (_bookmarksBarMenuItem is not null)
+            _bookmarksBarMenuItem.IsChecked = _services.Settings.Current.ShowBookmarksBar;
+
+        if (!show)
+            return;
+
+        _bookmarksItems.Children.Clear();
+        _bookmarkButtons.Clear();
+        var bookmarks = _services.Bookmarks.Items;
+        if (bookmarks.Count == 0)
+        {
+            _bookmarksItems.Children.Add(new TextBlock
+            {
+                Text = "Bookmarks you add appear here.",
+                FontSize = 12,
+                Foreground = Palette.TextTertiary,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 0, 0)
+            });
+            UpdateBookmarkOverflow();
+            return;
+        }
+
+        foreach (var bookmark in bookmarks)
+        {
+            var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+            var favicon = new FaviconView(18);
+            favicon.SetSite(bookmark.Title ?? "", bookmark.Url);
+            content.Children.Add(favicon);
+
+            var title = (bookmark.Title ?? "").Trim();
+            if (title.Length > 0)
+            {
+                if (title.Length > 18)
+                    title = title[..18] + "...";
+                var titleBlock = Fluent.Text(title, 12, null, Palette.TextPrimary, ellipsis: true);
+                titleBlock.MaxWidth = 120;
+                content.Children.Add(titleBlock);
+            }
+
+            var button = new Button
+            {
+                Content = content,
+                Background = _transparentBrush,
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(6, 4, 6, 4),
+                CornerRadius = new CornerRadius(5),
+                Height = 28,
+                MinWidth = 0,
+                VerticalAlignment = VerticalAlignment.Center,
+                CanDrag = true,
+                AllowDrop = true
+            };
+            ToolTipService.SetToolTip(button, bookmark.Title + "\n" + bookmark.Url + "\nCtrl+click or middle-click to open in a background tab");
+            button.Click += (_, _) => NavigateInActiveTab(bookmark.Url);
+            button.PointerPressed += (_, e) =>
+            {
+                var point = e.GetCurrentPoint(button);
+                var ctrl = (e.KeyModifiers & VirtualKeyModifiers.Control) != 0;
+                if (point.Properties.IsMiddleButtonPressed || (point.Properties.IsLeftButtonPressed && ctrl))
+                {
+                    e.Handled = true;
+                    OpenNewTab(bookmark.Url, background: true);
+                }
+            };
+
+            // Drag a bookmark to reorder it or drop it elsewhere to remove it.
+            button.DragStarting += (sender, e) =>
+            {
+                _draggedBookmarkId = bookmark.Id;
+                e.Data.SetText(bookmark.Id);
+                e.Data.RequestedOperation = DataPackageOperation.Move;
+            };
+            button.DropCompleted += async (sender, e) =>
+            {
+                if (e.DropResult == DataPackageOperation.None && _draggedBookmarkId == bookmark.Id)
+                {
+                    await _services.Bookmarks.RemoveAsync(bookmark.Id);
+                    RefreshBookmarksBar();
+                }
+                _draggedBookmarkId = null;
+            };
+            button.DragOver += (sender, e) =>
+            {
+                e.AcceptedOperation = DataPackageOperation.Move | DataPackageOperation.Copy;
+            };
+            button.Drop += async (sender, e) =>
+            {
+                await HandleBookmarkDropAsync(e, bookmark.Id);
+            };
+
+            // Right-click menu: edit or remove the bookmark.
+            var menu = new MenuFlyout();
+            var editItem = new MenuFlyoutItem { Text = "Edit" };
+            editItem.Click += async (_, _) => await EditBookmarkAsync(bookmark);
+            var removeItem = new MenuFlyoutItem { Text = "Remove" };
+            removeItem.Click += async (_, _) =>
+            {
+                await _services.Bookmarks.RemoveAsync(bookmark.Id);
+                RefreshBookmarksBar();
+            };
+            menu.Items.Add(editItem);
+            menu.Items.Add(removeItem);
+            button.ContextFlyout = menu;
+
+            _bookmarkButtons.Add(button);
+            _bookmarksItems.Children.Add(button);
+        }
+
+        UpdateBookmarkOverflow();
+        DispatcherQueue?.TryEnqueue(UpdateBookmarkOverflow);
+    }
+
+    private async Task HandleBookmarkDropAsync(DragEventArgs e, string? targetId)
+    {
+        try
+        {
+            if (e.DataView.Contains(StandardDataFormats.Text))
+            {
+                var text = (await e.DataView.GetTextAsync())?.Trim() ?? "";
+                if (text.Length > 0)
+                {
+                    var dragged = _services.Bookmarks.FindById(text);
+                    if (dragged is not null)
+                    {
+                        var items = _services.Bookmarks.Items.ToList();
+                        var fromIndex = items.FindIndex(b => b.Id == text);
+                        if (fromIndex >= 0)
+                        {
+                            int toIndex;
+                            if (targetId is null)
+                                toIndex = items.Count;
+                            else
+                            {
+                                toIndex = items.FindIndex(b => b.Id == targetId);
+                                if (toIndex < 0)
+                                    toIndex = items.Count;
+                            }
+                            if (fromIndex < toIndex)
+                                toIndex--;
+                            if (toIndex != fromIndex)
+                                await _services.Bookmarks.MoveAsync(text, toIndex);
+                        }
+                        RefreshBookmarksBar();
+                        return;
+                    }
+
+                    if (UrlHelper.TryNormalizeSiteUrl(text, out var normalizedText))
+                    {
+                        await _services.Bookmarks.AddAsync(UrlHelper.GetDisplayHost(normalizedText), normalizedText);
+                        RefreshBookmarksBar();
+                        return;
+                    }
+                }
+            }
+
+            if (e.DataView.Contains(StandardDataFormats.Uri))
+            {
+                var uri = await e.DataView.GetUriAsync();
+                var url = uri?.AbsoluteUri;
+                if (!string.IsNullOrWhiteSpace(url) && UrlHelper.TryNormalizeSiteUrl(url, out var normalized))
+                {
+                    var title = string.IsNullOrWhiteSpace(uri?.Host) ? "" : uri!.Host;
+                    await _services.Bookmarks.AddAsync(title, normalized);
+                    RefreshBookmarksBar();
+                }
+            }
+        }
+        catch
+        {
+            // Ignore malformed drag payloads.
+        }
+    }
+
+    private async Task EditBookmarkAsync(BookmarkEntry bookmark)
+    {
+        var xamlRoot = _root.XamlRoot;
+        if (xamlRoot is null)
+            return;
+        var nameBox = Fluent.TextBox("Name", bookmark.Title);
+        var urlBox = Fluent.TextBox("URL", bookmark.Url);
+        var content = new StackPanel { Spacing = 10, Width = 360 };
+        content.Children.Add(Fluent.FormField("Name", nameBox));
+        content.Children.Add(Fluent.FormField("URL", urlBox));
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = xamlRoot,
+            RequestedTheme = _root.RequestedTheme,
+            Title = "Edit bookmark",
+            Content = content,
+            PrimaryButtonText = "Save",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary
+        };
+        var result = await dialog.ShowAsync();
+        if (result != ContentDialogResult.Primary)
+            return;
+        try
+        {
+            await _services.Bookmarks.UpdateAsync(bookmark.Id, nameBox.Text, urlBox.Text);
+            RefreshBookmarksBar();
+        }
+        catch (Exception ex)
+        {
+            ShowNotice("Could not edit bookmark: " + ex.Message, NoticeKind.Error);
+        }
+    }
+
+    private void ShowBookmarkOverflowFlyout()
+    {
+        var panel = new StackPanel { Spacing = 2, Width = 300 };
+        var scroll = new ScrollViewer
+        {
+            MaxHeight = 420,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = panel
+        };
+        var flyout = new Flyout { Content = scroll, Placement = FlyoutPlacementMode.Bottom };
+
+        // Only the bookmarks that do not fit in the bar are shown here.
+        var allBookmarks = _services.Bookmarks.Items.ToList();
+        var overflowBookmarks = new List<BookmarkEntry>();
+        if (_bookmarkButtons.Count == allBookmarks.Count)
+        {
+            for (int i = 0; i < allBookmarks.Count; i++)
+            {
+                if (_bookmarkButtons[i].Visibility == Visibility.Collapsed)
+                    overflowBookmarks.Add(allBookmarks[i]);
+            }
+        }
+        if (overflowBookmarks.Count == 0)
+            overflowBookmarks = allBookmarks; // fallback: show all
+
+        foreach (var bookmark in overflowBookmarks)
+        {
+            var displayTitle = string.IsNullOrWhiteSpace(bookmark.Title)
+                ? UrlHelper.GetDisplayHost(bookmark.Url)
+                : bookmark.Title;
+
+            var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+            var favicon = new FaviconView(16);
+            favicon.SetSite(bookmark.Title ?? "", bookmark.Url);
+            content.Children.Add(favicon);
+            var titleBlock = Fluent.Text(displayTitle, 12, null, Palette.TextPrimary, ellipsis: true);
+            titleBlock.MaxWidth = 230;
+            content.Children.Add(titleBlock);
+
+            var button = new Button
+            {
+                Content = content,
+                Background = _transparentBrush,
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(6, 4, 6, 4),
+                CornerRadius = new CornerRadius(5),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                CanDrag = true,
+                AllowDrop = true
+            };
+            ToolTipService.SetToolTip(button, displayTitle + "\n" + bookmark.Url);
+            button.Click += (_, _) => { flyout.Hide(); NavigateInActiveTab(bookmark.Url); };
+            button.PointerPressed += (_, e) =>
+            {
+                var point = e.GetCurrentPoint(button);
+                var ctrl = (e.KeyModifiers & VirtualKeyModifiers.Control) != 0;
+                if (point.Properties.IsMiddleButtonPressed || (point.Properties.IsLeftButtonPressed && ctrl))
+                {
+                    e.Handled = true;
+                    flyout.Hide();
+                    OpenNewTab(bookmark.Url, background: true);
+                }
+            };
+
+            button.DragStarting += (sender, e) =>
+            {
+                _draggedBookmarkId = bookmark.Id;
+                e.Data.SetText(bookmark.Id);
+                e.Data.RequestedOperation = DataPackageOperation.Move;
+            };
+            button.DropCompleted += async (sender, e) =>
+            {
+                if (e.DropResult == DataPackageOperation.None && _draggedBookmarkId == bookmark.Id)
+                {
+                    await _services.Bookmarks.RemoveAsync(bookmark.Id);
+                    RefreshBookmarksBar();
+                }
+                _draggedBookmarkId = null;
+            };
+            button.DragOver += (sender, e) =>
+            {
+                e.AcceptedOperation = DataPackageOperation.Move | DataPackageOperation.Copy;
+            };
+            button.Drop += async (sender, e) =>
+            {
+                await HandleBookmarkDropAsync(e, bookmark.Id);
+                RefreshBookmarksBar();
+                flyout.Hide();
+            };
+
+            var menu = new MenuFlyout();
+            var editItem = new MenuFlyoutItem { Text = "Edit" };
+            editItem.Click += async (_, _) => { flyout.Hide(); await EditBookmarkAsync(bookmark); };
+            var removeItem = new MenuFlyoutItem { Text = "Remove" };
+            removeItem.Click += async (_, _) =>
+            {
+                await _services.Bookmarks.RemoveAsync(bookmark.Id);
+                RefreshBookmarksBar();
+                flyout.Hide();
+            };
+            menu.Items.Add(editItem);
+            menu.Items.Add(removeItem);
+            button.ContextFlyout = menu;
+
+            panel.Children.Add(button);
+        }
+
+        flyout.ShowAt(_bookmarksOverflowButton);
+    }
+
+    private void UpdateBookmarkOverflow()
+    {
+        if (_bookmarksScroll is null || _bookmarksOverflowButton is null || _bookmarksItems is null)
+            return;
+
+        // Make sure every button starts visible so we can measure the full set.
+        foreach (var button in _bookmarkButtons)
+            button.Visibility = Visibility.Visible;
+
+        var scrollWidth = _bookmarksScroll.ActualWidth;
+        int firstOverflow = _bookmarkButtons.Count;
+        if (scrollWidth > 0 && _bookmarkButtons.Count > 0)
+        {
+            double used = 0;
+            for (int i = 0; i < _bookmarkButtons.Count; i++)
+            {
+                var width = _bookmarkButtons[i].ActualWidth;
+                var add = width + (i > 0 ? 2 : 0);
+                if (i > 0 && used + add > scrollWidth + 2)
+                {
+                    firstOverflow = i;
+                    break;
+                }
+                used += add;
+            }
+        }
+
+        for (int i = 0; i < _bookmarkButtons.Count; i++)
+            _bookmarkButtons[i].Visibility = (i < firstOverflow) ? Visibility.Visible : Visibility.Collapsed;
+
+        var overflow = firstOverflow < _bookmarkButtons.Count;
+        // If everything fits, keep the button hidden.
+        _bookmarksOverflowButton.Visibility = overflow ? Visibility.Visible : Visibility.Collapsed;
+    }
+}

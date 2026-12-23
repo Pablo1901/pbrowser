@@ -1,0 +1,1455 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using PBrowser.Core.Models;
+using PBrowser.Core.Services;
+using PBrowser.Dialogs;
+using PBrowser.Ui;
+
+namespace PBrowser.Views.Pages;
+
+/// <summary>The categories shown in the left column of the Settings tab.</summary>
+public enum SettingsSection
+{
+    Profiles,
+    Autofill,
+    Import,
+    Privacy,
+    Performance,
+    Appearance,
+    SearchEngines,
+    OnStartup,
+    Languages,
+    About,
+    Flags
+}
+
+/// <summary>
+/// Chrome-style settings view, hosted as a Settings tab: categories on the left,
+/// options on the right.
+/// </summary>
+public sealed class SettingsPage : UserControl
+{
+    private static readonly (SettingsSection Section, string Title, string Glyph)[] Categories =
+    {
+        (SettingsSection.Profiles, "Profiles", "\uE77B"),
+        (SettingsSection.Autofill, "Autofill and passwords", "\uE8D7"),
+        (SettingsSection.Import, "Import from browsers", "\uE8B5"),
+        (SettingsSection.Privacy, "Privacy and security", "\uE72E"),
+        (SettingsSection.Performance, "Performance", "\uE945"),
+        (SettingsSection.Appearance, "Appearance", "\uE790"),
+        (SettingsSection.SearchEngines, "Search engines", "\uE721"),
+        (SettingsSection.OnStartup, "On startup", "\uE7E8"),
+        (SettingsSection.Languages, "Languages", "\uE774"),
+        (SettingsSection.About, "About", "\uE946"),
+        (SettingsSection.Flags, "Flags", "\uE943")
+    };
+
+    private static readonly string[] AutoLockLabels = { "Never", "5 minutes", "15 minutes", "30 minutes", "1 hour" };
+    private static readonly int[] AutoLockValues = { 0, 5, 15, 30, 60 };
+
+    private readonly HubContext _context;
+    private readonly SolidColorBrush _transparentBrush = new(Microsoft.UI.Colors.Transparent);
+    private readonly Dictionary<SettingsSection, (Button Button, FontIcon Icon, TextBlock Label)> _navButtons = new();
+    private readonly Dictionary<SettingsSection, StackPanel> _sectionPanels = new();
+
+    // Profiles
+    private readonly StackPanel _profilesPanel = new() { Spacing = 8 };
+    private Button _addProfileButton = null!;
+
+    // Autofill and passwords
+    private readonly ToggleSwitch _offerSaveToggle;
+    private readonly ComboBox _autoLockCombo;
+    private Button _openPasswordsButton = null!;
+
+    // Privacy and security
+    private readonly ToggleSwitch _historyToggle;
+    private Button _clearDataButton = null!;
+    private Button _resetBrowserButton = null!;
+
+    // Performance
+    private readonly ToggleSwitch _memorySaverToggle;
+    private readonly ToggleSwitch _autoUpdateToggle;
+
+    // Appearance
+    private readonly ComboBox _themeCombo;
+    private readonly ToggleSwitch _materialToggle;
+    private readonly ToggleSwitch _pageFrameToggle;
+    private readonly TextBlock _backdropText;
+    private readonly ToggleSwitch _bookmarksToggle;
+    private readonly ToggleSwitch _sidebarToggle;
+    private readonly ComboBox _sidebarPositionCombo;
+    private Button _customizeButton = null!;
+
+    // Import from other browsers
+    private StackPanel _importHost = null!;
+    private TextBlock _importStatus = null!;
+    private Button _importScanButton = null!;
+    private bool _importLoading;
+
+    // Search engines
+    private readonly List<(RadioButton Radio, string Engine)> _engineRadios = new();
+
+    // On startup
+    private readonly RadioButton _startupNewTabRadio;
+    private readonly RadioButton _startupContinueRadio;
+    private readonly RadioButton _startupOpenPageRadio;
+    private readonly TextBox _startupUrlBox;
+
+    // Languages
+    private readonly ComboBox _languageCombo;
+
+    // Flags
+    private readonly ToggleSwitch _forceDarkModeToggle;
+    private readonly ToggleSwitch _disableHardwareAccelerationToggle;
+
+    // About
+    private readonly TextBlock _appVersionText;
+    private readonly TextBlock _runtimeText;
+    private readonly TextBlock _updateStatusText;
+    private readonly TextBlock _windowsText;
+    private readonly TextBlock _dotnetText;
+    private readonly TextBlock _architectureText;
+    private readonly TextBlock _materialText;
+    private readonly TextBlock _dataFolderText;
+    private readonly Button _checkUpdatesButton;
+
+    private bool _loading;
+    private bool _checkingUpdates;
+
+    public SettingsPage(HubContext context)
+    {
+        _context = context;
+        var settings = context.Services.Settings.Current;
+
+        _offerSaveToggle = Toggle(settings.OfferSavePasswords);
+        _autoLockCombo = Fluent.ComboBox(AutoLockLabels, AutoLockLabels[2], 160);
+        _historyToggle = Toggle(settings.SaveHistory);
+        _memorySaverToggle = Toggle(settings.MemorySaver);
+        _autoUpdateToggle = Toggle(settings.AutoUpdateChromium);
+        _themeCombo = Fluent.ComboBox(new[] { "System", "Light", "Dark" }, settings.Theme, 160);
+        _materialToggle = Toggle(settings.UseMica);
+        _pageFrameToggle = Toggle(settings.ShowPageFrame);
+        _backdropText = Fluent.Caption("");
+        _bookmarksToggle = Toggle(settings.ShowBookmarksBar);
+        _sidebarToggle = Toggle(settings.ShowSidebar);
+        _sidebarPositionCombo = Fluent.ComboBox(new[] { "Left", "Right" }, settings.SidebarPosition, 160);
+
+        var groupName = "pb-settings-" + Guid.NewGuid().ToString("N");
+        _startupNewTabRadio = new RadioButton { GroupName = groupName, Content = StartupContent("Open the New Tab page", "Start with the search box, quick links, and recent history.") };
+        _startupContinueRadio = new RadioButton { GroupName = groupName, Content = StartupContent("Continue where you left off", "Reopen the web pages from normal windows. Private windows are never restored.") };
+        _startupOpenPageRadio = new RadioButton { GroupName = groupName, Content = StartupContent("Open a specific page", "Open one web address each time PBrowser starts.") };
+        _startupUrlBox = Fluent.TextBox("https://example.com");
+        _startupUrlBox.MaxLength = BrowserSettings.MaxStartupUrlLength;
+
+        _languageCombo = Fluent.ComboBox(
+            new[] { "Use Windows display language" }.Concat(LanguageCatalog.All.Select(l => l.Name)),
+            "Use Windows display language",
+            220);
+
+        _forceDarkModeToggle = Toggle(settings.ForceDarkMode);
+        _disableHardwareAccelerationToggle = Toggle(settings.DisableHardwareAcceleration);
+
+        _appVersionText = Fluent.Caption("");
+        _runtimeText = Fluent.Caption("", wrap: true);
+        _updateStatusText = Fluent.Caption("", wrap: true);
+        _windowsText = Fluent.Caption("", wrap: true);
+        _dotnetText = Fluent.Caption("", wrap: true);
+        _architectureText = Fluent.Caption("");
+        _materialText = Fluent.Caption("");
+        _dataFolderText = Fluent.Caption("", wrap: true);
+        _checkUpdatesButton = Fluent.SecondaryButton("Check for updates", async (_, _) => await CheckForUpdatesAsync(), glyph: "\uE895");
+
+        Content = Build();
+        WireEvents();
+        ShowSection(SettingsSection.Profiles);
+    }
+
+    /// <summary>Raised when the user picks a different category in the left column.</summary>
+    public event Action<SettingsSection>? SectionChanged;
+
+    /// <summary>Shows one category in the right pane and updates the selected item in the left column.</summary>
+    public void ShowSection(SettingsSection section)
+    {
+        foreach (var pair in _sectionPanels)
+            pair.Value.Visibility = pair.Key == section ? Visibility.Visible : Visibility.Collapsed;
+
+        foreach (var pair in _navButtons)
+        {
+            var selected = pair.Key == section;
+            pair.Value.Button.Background = selected ? Palette.AccentSubtle : _transparentBrush;
+            pair.Value.Icon.Foreground = selected ? Palette.AccentText : Palette.TextSecondary;
+            pair.Value.Label.Foreground = selected ? Palette.AccentText : Palette.TextPrimary;
+            pair.Value.Label.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
+        }
+        Refresh();
+        if (section == SettingsSection.Import && !_importLoading)
+            _ = ScanBrowsersAsync();
+    }
+
+    public void Refresh()
+    {
+        if (_loading || _profilesPanel is null)
+            return;
+        _loading = true;
+        try
+        {
+            var settings = _context.Services.Settings.Current;
+
+            _offerSaveToggle.IsOn = settings.OfferSavePasswords;
+            _autoLockCombo.SelectedIndex = IndexOfAutoLock(settings.AutoLockMinutes);
+            _historyToggle.IsOn = settings.SaveHistory;
+            _memorySaverToggle.IsOn = settings.MemorySaver;
+            _autoUpdateToggle.IsOn = settings.AutoUpdateChromium;
+
+            _themeCombo.SelectedItem = settings.Theme;
+            _materialToggle.IsOn = settings.UseMica;
+            _pageFrameToggle.IsOn = settings.ShowPageFrame;
+            _bookmarksToggle.IsOn = settings.ShowBookmarksBar;
+            _sidebarToggle.IsOn = settings.ShowSidebar;
+            _sidebarPositionCombo.SelectedItem = settings.SidebarPosition;
+            _backdropText.Text = "Active material: " + _context.GetBackdropStatus();
+
+            foreach (var (radio, engine) in _engineRadios)
+                radio.IsChecked = string.Equals(engine, settings.SearchEngine, StringComparison.OrdinalIgnoreCase);
+
+            _startupNewTabRadio.IsChecked = settings.StartupBehavior == BrowserSettings.StartupNewTab;
+            _startupContinueRadio.IsChecked = settings.StartupBehavior == BrowserSettings.StartupContinue;
+            _startupOpenPageRadio.IsChecked = settings.StartupBehavior == BrowserSettings.StartupOpenPage;
+            _startupUrlBox.Text = settings.StartupUrl;
+            _startupUrlBox.IsEnabled = settings.StartupBehavior == BrowserSettings.StartupOpenPage;
+
+            _languageCombo.SelectedIndex = LanguageIndex(settings.PreferredLanguage);
+
+            _forceDarkModeToggle.IsOn = settings.ForceDarkMode;
+            _disableHardwareAccelerationToggle.IsOn = settings.DisableHardwareAcceleration;
+
+            _appVersionText.Text = "Version " + (typeof(App).Assembly.GetName().Version?.ToString(3) ?? "1.0.0");
+            _runtimeText.Text = _context.GetRuntimeVersion();
+            _updateStatusText.Text = _checkingUpdates ? "Checking for updates…" : _context.GetChromiumUpdateSummary();
+            _windowsText.Text = RuntimeInformation.OSDescription;
+            _dotnetText.Text = RuntimeInformation.FrameworkDescription;
+            _architectureText.Text = RuntimeInformation.ProcessArchitecture.ToString();
+            _materialText.Text = "Active material: " + _context.GetBackdropStatus();
+            _dataFolderText.Text = _context.Services.Paths.Root;
+
+            RefreshProfiles();
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Layout
+    // ------------------------------------------------------------------
+
+    private UIElement Build()
+    {
+        var root = new Grid();
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(236) });
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        // Left: categories
+        var navPanel = new StackPanel { Spacing = 2 };
+        var title = Fluent.Strong("Settings", 20, Palette.TextPrimary);
+        title.Margin = new Thickness(10, 4, 0, 12);
+        navPanel.Children.Add(title);
+        foreach (var category in Categories)
+            navPanel.Children.Add(CreateNavButton(category.Section, category.Title, category.Glyph));
+
+        var navScroll = new ScrollViewer
+        {
+            Content = navPanel,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollMode = ScrollMode.Auto,
+            Padding = new Thickness(14, 20, 10, 20)
+        };
+
+        var navHost = new Grid();
+        navHost.Children.Add(navScroll);
+        navHost.Children.Add(new Border
+        {
+            Width = 1,
+            Background = Palette.Divider,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Stretch
+        });
+        root.Children.Add(navHost);
+
+        // Right: options for the selected category
+        var sectionHost = new StackPanel
+        {
+            MaxWidth = 880,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Margin = new Thickness(40, 26, 40, 48),
+            Spacing = 0
+        };
+
+        AddSection(sectionHost, SettingsSection.Profiles, BuildProfilesSection());
+        AddSection(sectionHost, SettingsSection.Autofill, BuildAutofillSection());
+        AddSection(sectionHost, SettingsSection.Import, BuildImportSection());
+        AddSection(sectionHost, SettingsSection.Privacy, BuildPrivacySection());
+        AddSection(sectionHost, SettingsSection.Performance, BuildPerformanceSection());
+        AddSection(sectionHost, SettingsSection.Appearance, BuildAppearanceSection());
+        AddSection(sectionHost, SettingsSection.SearchEngines, BuildSearchEnginesSection());
+        AddSection(sectionHost, SettingsSection.OnStartup, BuildStartupSection());
+        AddSection(sectionHost, SettingsSection.Languages, BuildLanguagesSection());
+        AddSection(sectionHost, SettingsSection.About, BuildAboutSection());
+        AddSection(sectionHost, SettingsSection.Flags, BuildFlagsSection());
+
+        var contentScroll = new ScrollViewer
+        {
+            Content = sectionHost,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollMode = ScrollMode.Auto,
+            HorizontalScrollMode = ScrollMode.Disabled
+        };
+        Grid.SetColumn(contentScroll, 1);
+        root.Children.Add(contentScroll);
+        return root;
+    }
+
+    private Button CreateNavButton(SettingsSection section, string title, string glyph)
+    {
+        var icon = Fluent.Icon(glyph, 16, Palette.TextSecondary);
+        var label = Fluent.Text(title, 14, FontWeights.Normal, Palette.TextPrimary, ellipsis: true);
+        var row = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 12,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        row.Children.Add(icon);
+        row.Children.Add(label);
+
+        var button = new Button
+        {
+            Content = row,
+            Height = 38,
+            MinWidth = 0,
+            Padding = new Thickness(10, 0, 10, 0),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(0),
+            Background = _transparentBrush
+        };
+        button.Click += (_, _) =>
+        {
+            ShowSection(section);
+            SectionChanged?.Invoke(section);
+        };
+        _navButtons[section] = (button, icon, label);
+        return button;
+    }
+
+    private void AddSection(StackPanel host, SettingsSection section, StackPanel panel)
+    {
+        panel.Visibility = Visibility.Collapsed;
+        _sectionPanels[section] = panel;
+        host.Children.Add(panel);
+    }
+
+    private static StackPanel Header(string title, string subtitle)
+    {
+        var panel = new StackPanel { Spacing = 4, Margin = new Thickness(2, 0, 0, 4) };
+        panel.Children.Add(Fluent.Strong(title, 26, Palette.TextPrimary));
+        panel.Children.Add(Fluent.Caption(subtitle, wrap: true));
+        return panel;
+    }
+
+    private static StackPanel Group(string title, params UIElement[] rows)
+    {
+        var group = new StackPanel { Spacing = 8 };
+        if (!string.IsNullOrEmpty(title))
+        {
+            var header = Fluent.Strong(title, 13, Palette.TextSecondary);
+            header.Margin = new Thickness(4, 6, 0, 0);
+            group.Children.Add(header);
+        }
+
+        var body = new StackPanel();
+        for (var i = 0; i < rows.Length; i++)
+        {
+            body.Children.Add(rows[i]);
+            if (i < rows.Length - 1)
+                body.Children.Add(Fluent.Divider());
+        }
+        group.Children.Add(Fluent.Card(body, padding: 0, radius: 10));
+        return group;
+    }
+
+    private static Grid Row(string title, string description, FrameworkElement? control = null, UIElement? footer = null)
+    {
+        var grid = new Grid { ColumnSpacing = 20, Padding = new Thickness(16, 13, 16, 13) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var text = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
+        text.Children.Add(Fluent.Text(title, 14, FontWeights.SemiBold, Palette.TextPrimary));
+        text.Children.Add(Fluent.Caption(description, wrap: true));
+        if (footer is FrameworkElement footerElement)
+            text.Children.Add(footerElement);
+        grid.Children.Add(text);
+
+        if (control is not null)
+        {
+            control.VerticalAlignment = VerticalAlignment.Center;
+            control.Margin = new Thickness(0);
+            Grid.SetColumn(control, 1);
+            grid.Children.Add(control);
+        }
+        return grid;
+    }
+
+    private static Grid ValueRow(string title, string description, TextBlock value)
+    {
+        var grid = new Grid { ColumnSpacing = 20, Padding = new Thickness(16, 13, 16, 13) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var text = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
+        text.Children.Add(Fluent.Text(title, 14, FontWeights.SemiBold, Palette.TextPrimary));
+        text.Children.Add(Fluent.Caption(description, wrap: true));
+        grid.Children.Add(text);
+
+        value.VerticalAlignment = VerticalAlignment.Center;
+        value.TextAlignment = TextAlignment.Right;
+        value.MaxWidth = 380;
+        Grid.SetColumn(value, 1);
+        grid.Children.Add(value);
+        return grid;
+    }
+
+    private static ToggleSwitch Toggle(bool isOn) => new()
+    {
+        IsOn = isOn,
+        OnContent = "",
+        OffContent = "",
+        MinWidth = 0,
+        VerticalAlignment = VerticalAlignment.Center
+    };
+
+    private static StackPanel StartupContent(string title, string description)
+    {
+        var panel = new StackPanel { Spacing = 2 };
+        panel.Children.Add(Fluent.Text(title, 14, FontWeights.SemiBold, Palette.TextPrimary));
+        panel.Children.Add(Fluent.Caption(description, wrap: true));
+        return panel;
+    }
+
+    // ------------------------------------------------------------------
+    // Profiles
+    // ------------------------------------------------------------------
+
+    private StackPanel BuildProfilesSection()
+    {
+        var panel = new StackPanel { Spacing = 18 };
+        panel.Children.Add(Header("Profiles", "Choose who is using PBrowser. Each profile keeps its own cookies, site data, and sign-ins."));
+        panel.Children.Add(_profilesPanel);
+
+        _addProfileButton = Fluent.SecondaryButton("Add profile", async (_, _) => await AddProfileAsync(), glyph: "\uE710");
+        _addProfileButton.HorizontalAlignment = HorizontalAlignment.Left;
+        panel.Children.Add(_addProfileButton);
+
+        panel.Children.Add(Fluent.Caption(
+            "The active profile is shown in the toolbar. Switching profiles reloads open web tabs with the new profile. Bookmarks, history, saved passwords, and settings are shared on this device.",
+            wrap: true));
+        return panel;
+    }
+
+    private void RefreshProfiles()
+    {
+        _profilesPanel.Children.Clear();
+        var settings = _context.Services.Settings.Current;
+        foreach (var profile in settings.Profiles)
+        {
+            var active = profile.Id.Equals(settings.ActiveProfileId, StringComparison.OrdinalIgnoreCase);
+            _profilesPanel.Children.Add(Fluent.Card(BuildProfileRow(profile, active, settings.Profiles.Count), padding: 0, radius: 10));
+        }
+        _addProfileButton.IsEnabled = settings.Profiles.Count < BrowserSettings.MaxProfiles;
+    }
+
+    private UIElement BuildProfileRow(BrowserProfile profile, bool active, int count)
+    {
+        var grid = new Grid { ColumnSpacing = 12, Padding = new Thickness(16, 12, 12, 12) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var avatar = Fluent.Avatar(profile.Name, profile.ColorIndex, 40);
+        avatar.VerticalAlignment = VerticalAlignment.Center;
+        grid.Children.Add(avatar);
+
+        var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        var nameRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var name = Fluent.Strong(profile.Name, 14, Palette.TextPrimary, ellipsis: true);
+        name.MaxWidth = 260;
+        nameRow.Children.Add(name);
+        if (active)
+            nameRow.Children.Add(Fluent.Pill("Active"));
+        text.Children.Add(nameRow);
+        text.Children.Add(Fluent.Caption(active
+            ? "Shown in the toolbar. Open tabs use this profile."
+            : "Local profile on this device.", wrap: true));
+        Grid.SetColumn(text, 1);
+        grid.Children.Add(text);
+
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        if (!active)
+        {
+            var use = Fluent.SecondaryButton("Use", (_, _) => _ = _context.SwitchProfileAsync(profile.Id));
+            use.Padding = new Thickness(12, 5, 12, 5);
+            use.MinHeight = 30;
+            use.VerticalAlignment = VerticalAlignment.Center;
+            actions.Children.Add(use);
+        }
+        actions.Children.Add(Fluent.IconButton("\uE70F", "Rename profile", async (_, _) => await RenameProfileAsync(profile), 13, 32, 32, 6, null, Palette.TextSecondary));
+        var delete = Fluent.IconButton("\uE74D", "Delete profile", async (_, _) => await DeleteProfileAsync(profile), 13, 32, 32, 6, null, Palette.TextSecondary);
+        delete.IsEnabled = count > 1;
+        actions.Children.Add(delete);
+        Grid.SetColumn(actions, 2);
+        grid.Children.Add(actions);
+        return grid;
+    }
+
+    /// <summary>Opens the Add profile dialog. Used by the toolbar profile menu.</summary>
+    public async Task AddProfileAsync()
+    {
+        var settings = _context.Services.Settings.Current;
+        if (settings.Profiles.Count >= BrowserSettings.MaxProfiles)
+        {
+            _context.Notify("PBrowser supports up to " + BrowserSettings.MaxProfiles + " profiles.", NoticeKind.Informational);
+            return;
+        }
+
+        var suggestedColor = 0;
+        for (var i = 0; i < BrowserProfile.ColorCount; i++)
+        {
+            if (settings.Profiles.All(p => p.ColorIndex != i))
+            {
+                suggestedColor = i;
+                break;
+            }
+        }
+
+        var result = await ShowProfileDialogAsync("Add profile", "Add", "Profile " + (settings.Profiles.Count + 1), suggestedColor);
+        if (result is null)
+            return;
+
+        await SaveAsync(updated =>
+        {
+            if (updated.Profiles.Count < BrowserSettings.MaxProfiles)
+            {
+                updated.Profiles.Add(new BrowserProfile
+                {
+                    Id = Guid.NewGuid().ToString("N"),
+                    Name = result.Value.Name,
+                    ColorIndex = result.Value.Color
+                });
+            }
+        }, "Profile added");
+    }
+
+    private async Task RenameProfileAsync(BrowserProfile profile)
+    {
+        var result = await ShowProfileDialogAsync("Edit profile", "Save", profile.Name, profile.ColorIndex);
+        if (result is null)
+            return;
+
+        await SaveAsync(updated =>
+        {
+            var match = updated.Profiles.FirstOrDefault(p => p.Id.Equals(profile.Id, StringComparison.OrdinalIgnoreCase));
+            if (match is null)
+                return;
+            match.Name = result.Value.Name;
+            match.ColorIndex = result.Value.Color;
+        }, "Profile updated");
+    }
+
+    private async Task DeleteProfileAsync(BrowserProfile profile)
+    {
+        var settings = _context.Services.Settings.Current;
+        if (settings.Profiles.Count <= 1)
+            return;
+        var xamlRoot = _context.GetXamlRoot();
+        if (xamlRoot is null)
+            return;
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = xamlRoot,
+            Title = "Delete profile",
+            Content = Fluent.Text(
+                $"Delete the {profile.Name} profile? Its cookies and site data stay on disk, but PBrowser stops using them. Bookmarks, history, saved passwords, and settings are kept.",
+                13, null, Palette.TextSecondary, wrap: true),
+            PrimaryButtonText = "Delete",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close
+        };
+
+        ContentDialogResult result;
+        try
+        {
+            result = await dialog.ShowAsync();
+        }
+        catch
+        {
+            return;
+        }
+        if (result != ContentDialogResult.Primary)
+            return;
+
+        await SaveAsync(updated =>
+        {
+            if (updated.Profiles.Count <= 1)
+                return;
+            updated.Profiles.RemoveAll(p => p.Id.Equals(profile.Id, StringComparison.OrdinalIgnoreCase));
+            if (updated.Profiles.All(p => !p.Id.Equals(updated.ActiveProfileId, StringComparison.OrdinalIgnoreCase)))
+                updated.ActiveProfileId = updated.Profiles[0].Id;
+        }, "Profile deleted");
+    }
+
+    private async Task<(string Name, int Color)?> ShowProfileDialogAsync(string title, string confirmText, string initialName, int initialColor)
+    {
+        var xamlRoot = _context.GetXamlRoot();
+        if (xamlRoot is null)
+            return null;
+
+        var nameBox = Fluent.TextBox("Profile name", initialName);
+        nameBox.MaxLength = 40;
+        var colorCombo = Fluent.ComboBox(Fluent.ProfileColorNames, Fluent.ProfileColorNames[Math.Clamp(initialColor, 0, Fluent.ProfileColorNames.Length - 1)], 180);
+
+        var panel = new StackPanel { Spacing = 12, MinWidth = 360 };
+        panel.Children.Add(Fluent.FormField("Profile name", nameBox, "Shown in the toolbar and in this list."));
+        panel.Children.Add(Fluent.FormField("Profile color", colorCombo));
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = xamlRoot,
+            Title = title,
+            Content = panel,
+            PrimaryButtonText = confirmText,
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary
+        };
+
+        ContentDialogResult result;
+        try
+        {
+            result = await dialog.ShowAsync();
+        }
+        catch
+        {
+            return null;
+        }
+        if (result != ContentDialogResult.Primary)
+            return null;
+
+        var name = nameBox.Text.Trim();
+        if (name.Length == 0)
+        {
+            _context.Notify("Enter a name for the profile.", NoticeKind.Warning);
+            return null;
+        }
+        return (name, Math.Max(0, colorCombo.SelectedIndex));
+    }
+
+    // ------------------------------------------------------------------
+    // Autofill and passwords
+    // ------------------------------------------------------------------
+
+    private StackPanel BuildAutofillSection()
+    {
+        var panel = new StackPanel { Spacing = 18 };
+        panel.Children.Add(Header("Autofill and passwords", "Control how PBrowser saves logins and fills them on web pages."));
+
+        _openPasswordsButton = Fluent.SecondaryButton("Open password manager", (_, _) => _context.OpenPasswords(), glyph: "\uE8D7");
+
+        panel.Children.Add(Group("Passwords",
+            Row("Offer to save passwords", "When you sign in on a web page, PBrowser shows a prompt to save the login in its password vault. Private windows never offer to save passwords.", _offerSaveToggle),
+            Row("Auto-lock password vault", "Lock saved logins after a period without activity. The vault also locks when PBrowser closes.", _autoLockCombo)));
+        panel.Children.Add(Group("Saved passwords",
+            Row("Password manager", "View, edit, or remove saved logins, fill a saved login from the toolbar key button, or create a strong password.", _openPasswordsButton)));
+        panel.Children.Add(Fluent.Caption("Saved logins are encrypted on this device with AES-256-GCM and PBKDF2-SHA256. PBrowser never uploads them.", wrap: true));
+        return panel;
+    }
+
+    // ------------------------------------------------------------------
+    // Import from other browsers
+    // ------------------------------------------------------------------
+
+    private StackPanel BuildImportSection()
+    {
+        var panel = new StackPanel { Spacing = 18 };
+        panel.Children.Add(Header("Import from other browsers", "PBrowser looks for browsers with data on this PC. Choose a browser and the items to copy into PBrowser."));
+
+        _importStatus = Fluent.Caption("Looking for other browsers…", wrap: true);
+        _importHost = new StackPanel { Spacing = 12 };
+        _importScanButton = Fluent.SecondaryButton("Scan again", async (_, _) => await ScanBrowsersAsync(), glyph: "\uE72C");
+        _importScanButton.HorizontalAlignment = HorizontalAlignment.Left;
+
+        panel.Children.Add(_importStatus);
+        panel.Children.Add(_importHost);
+        panel.Children.Add(_importScanButton);
+        panel.Children.Add(Fluent.Caption(
+            "Import copies the selected bookmarks, history, and saved passwords into PBrowser. Existing items are kept and duplicates are skipped. Saved passwords go into the PBrowser vault, so the vault must be unlocked. Recent Chrome and Edge versions can protect passwords with app-bound encryption; those logins cannot be imported. Nothing is uploaded.",
+            wrap: true));
+        return panel;
+    }
+
+    private async Task ScanBrowsersAsync()
+    {
+        if (_importLoading || _importHost is null)
+            return;
+        _importLoading = true;
+        _importScanButton.IsEnabled = false;
+        _importStatus.Text = "Looking for other browsers…";
+        _importHost.Children.Clear();
+        try
+        {
+            var browsers = await Task.Run(() => new BrowserImportDetector().Detect());
+            _importHost.Children.Clear();
+            if (browsers.Count == 0)
+            {
+                _importStatus.Text = "No other browsers were found on this PC. PBrowser looks for Chrome, Microsoft Edge, Brave, Opera, Opera GX, Vivaldi, Chromium, and Firefox.";
+                return;
+            }
+            _importStatus.Text = browsers.Count == 1
+                ? "Found 1 browser on this PC."
+                : $"Found {browsers.Count} browsers on this PC.";
+            foreach (var browser in browsers)
+                _importHost.Children.Add(BuildBrowserImportCard(browser));
+        }
+        catch (Exception ex)
+        {
+            _importStatus.Text = "Could not look for other browsers: " + ex.Message;
+        }
+        finally
+        {
+            _importLoading = false;
+            _importScanButton.IsEnabled = true;
+        }
+    }
+
+    private UIElement BuildBrowserImportCard(DetectedBrowser browser)
+    {
+        var panel = new StackPanel { Spacing = 12 };
+
+        // Browser name and profile picker.
+        var header = new Grid { ColumnSpacing = 10 };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var tile = new Border
+        {
+            Width = 36,
+            Height = 36,
+            CornerRadius = new CornerRadius(9),
+            Background = Palette.AccentSubtle,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = Fluent.Icon("\uE774", 17, Palette.AccentText)
+        };
+        header.Children.Add(tile);
+
+        var titles = new StackPanel { Spacing = 0, VerticalAlignment = VerticalAlignment.Center };
+        titles.Children.Add(Fluent.Strong(browser.Name, 15, Palette.TextPrimary));
+        titles.Children.Add(Fluent.Caption(browser.Profiles.Count == 1 ? "1 profile found" : $"{browser.Profiles.Count} profiles found"));
+        Grid.SetColumn(titles, 1);
+        header.Children.Add(titles);
+
+        var labels = browser.Profiles
+            .Select(p => p.IsDefault && browser.Profiles.Count > 1 ? p.Name + " (default)" : p.Name)
+            .ToList();
+        var profileCombo = Fluent.ComboBox(labels, labels[0], 190);
+        profileCombo.Visibility = browser.Profiles.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        profileCombo.VerticalAlignment = VerticalAlignment.Center;
+        ToolTipService.SetToolTip(profileCombo, "Choose the browser profile to import from");
+        Grid.SetColumn(profileCombo, 2);
+        header.Children.Add(profileCombo);
+        panel.Children.Add(header);
+
+        var bookmarksCheck = new CheckBox { Content = "Bookmarks and favorites", MinWidth = 0 };
+        var historyCheck = new CheckBox { Content = "Browsing history", MinWidth = 0 };
+        var passwordsCheck = new CheckBox { Content = "Saved passwords", MinWidth = 0 };
+        var checks = new StackPanel { Spacing = 2 };
+        checks.Children.Add(bookmarksCheck);
+        checks.Children.Add(historyCheck);
+        checks.Children.Add(passwordsCheck);
+        panel.Children.Add(checks);
+
+        var availability = Fluent.Caption("", wrap: true);
+        availability.Visibility = Visibility.Collapsed;
+        panel.Children.Add(availability);
+
+        void ApplyProfile()
+        {
+            var index = browser.Profiles.Count <= 1 ? 0 : Math.Clamp(profileCombo.SelectedIndex, 0, browser.Profiles.Count - 1);
+            var profile = browser.Profiles[index];
+            bookmarksCheck.IsEnabled = profile.HasBookmarks;
+            bookmarksCheck.IsChecked = profile.HasBookmarks;
+            historyCheck.IsEnabled = profile.HasHistory;
+            historyCheck.IsChecked = profile.HasHistory;
+            passwordsCheck.IsEnabled = profile.HasPasswords;
+            passwordsCheck.IsChecked = profile.HasPasswords;
+
+            if (browser.Family == BrowserFamily.Firefox)
+            {
+                availability.Text = "Firefox saved passwords cannot be imported because they use a different encryption. Bookmarks and history can be imported.";
+                availability.Visibility = Visibility.Visible;
+            }
+            else if (!profile.HasPasswords)
+            {
+                availability.Text = "No saved passwords were found in this profile.";
+                availability.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                availability.Text = "";
+                availability.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        profileCombo.SelectionChanged += (_, _) => ApplyProfile();
+        ApplyProfile();
+
+        var resultText = Fluent.Caption("", wrap: true);
+        resultText.Visibility = Visibility.Collapsed;
+
+        var importButton = Fluent.SecondaryButton("Import", (_, _) => { }, glyph: "\uE8B5");
+        importButton.HorizontalAlignment = HorizontalAlignment.Left;
+        importButton.Click += async (_, _) => await ImportFromBrowserAsync(
+            browser, profileCombo, bookmarksCheck, historyCheck, passwordsCheck, importButton, resultText);
+
+        var actions = new StackPanel { Spacing = 8 };
+        actions.Children.Add(importButton);
+        actions.Children.Add(resultText);
+        panel.Children.Add(actions);
+
+        return Fluent.Card(panel, padding: 16, radius: 10);
+    }
+
+    private async Task ImportFromBrowserAsync(
+        DetectedBrowser browser,
+        ComboBox profileCombo,
+        CheckBox bookmarksCheck,
+        CheckBox historyCheck,
+        CheckBox passwordsCheck,
+        Button importButton,
+        TextBlock resultText)
+    {
+        var index = browser.Profiles.Count <= 1 ? 0 : Math.Clamp(profileCombo.SelectedIndex, 0, browser.Profiles.Count - 1);
+        var profile = browser.Profiles[index];
+        var wantBookmarks = bookmarksCheck.IsEnabled && bookmarksCheck.IsChecked == true;
+        var wantHistory = historyCheck.IsEnabled && historyCheck.IsChecked == true;
+        var wantPasswords = passwordsCheck.IsEnabled && passwordsCheck.IsChecked == true;
+        if (!wantBookmarks && !wantHistory && !wantPasswords)
+        {
+            _context.Notify("Choose at least one item to import.", NoticeKind.Warning);
+            return;
+        }
+
+        if (wantPasswords)
+        {
+            var xamlRoot = _context.GetXamlRoot();
+            if (xamlRoot is null)
+                return;
+            bool unlocked;
+            try
+            {
+                unlocked = await VaultDialogs.EnsureUnlockedAsync(xamlRoot, _context.Services.Vault);
+            }
+            catch (Exception ex)
+            {
+                _context.Notify("Could not unlock the password vault: " + ex.Message, NoticeKind.Error);
+                return;
+            }
+            if (!unlocked)
+            {
+                _context.Notify("Import cancelled because the password vault is locked.", NoticeKind.Informational);
+                return;
+            }
+        }
+
+        importButton.IsEnabled = false;
+        resultText.Visibility = Visibility.Collapsed;
+        try
+        {
+            var selection = new BrowserImportSelection(wantBookmarks, wantHistory, wantPasswords);
+            var data = await Task.Run(() => BrowserImportReader.Read(browser, profile, selection));
+            var parts = new List<string>();
+            var bookmarksAdded = 0;
+            var historyAdded = 0;
+            var passwordsAdded = 0;
+
+            if (wantBookmarks)
+            {
+                bookmarksAdded = data.Bookmarks.Count > 0 ? await _context.Services.Bookmarks.ImportAsync(data.Bookmarks) : 0;
+                parts.Add(bookmarksAdded == 1 ? "1 bookmark" : $"{bookmarksAdded} bookmarks");
+            }
+            if (wantHistory)
+            {
+                historyAdded = data.History.Count > 0 ? await _context.Services.History.ImportAsync(data.History) : 0;
+                parts.Add(historyAdded == 1 ? "1 history page" : $"{historyAdded} history pages");
+            }
+            if (wantPasswords)
+            {
+                if (data.PasswordsLocked)
+                {
+                    parts.Add("saved passwords could not be read from this browser");
+                }
+                else
+                {
+                    passwordsAdded = data.Passwords.Count > 0 ? await _context.Services.Vault.ImportAsync(data.Passwords) : 0;
+                    parts.Add(passwordsAdded == 1 ? "1 saved password" : $"{passwordsAdded} saved passwords");
+                }
+            }
+
+            var summary = $"Imported from {browser.Name}: " + string.Join(", ", parts) + ".";
+            resultText.Text = summary;
+            resultText.Visibility = Visibility.Visible;
+            _context.Notify(summary, NoticeKind.Success);
+            if (passwordsAdded > 0)
+                _context.VaultStateChanged();
+            if (bookmarksAdded > 0 || historyAdded > 0)
+                _context.SettingsChanged();
+        }
+        catch (Exception ex)
+        {
+            var message = "Import failed: " + ex.Message;
+            resultText.Text = message;
+            resultText.Visibility = Visibility.Visible;
+            _context.Notify(message, NoticeKind.Error);
+        }
+        finally
+        {
+            importButton.IsEnabled = true;
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Privacy and security
+    // ------------------------------------------------------------------
+
+    private StackPanel BuildPrivacySection()
+    {
+        var panel = new StackPanel { Spacing = 18 };
+        panel.Children.Add(Header("Privacy and security", "Control what PBrowser remembers and remove data from this device."));
+
+        _clearDataButton = Fluent.SecondaryButton("Clear browsing data", async (_, _) => await ShowClearDialogAsync(), glyph: "\uE74D");
+        _resetBrowserButton = Fluent.SecondaryButton("Reset browser", async (_, _) => await ShowResetBrowserDialogAsync(), glyph: "\uE74D", danger: true);
+
+        panel.Children.Add(Group("Browsing data",
+            Row("Save browsing history", "Visited pages appear in history and on the new tab page. Private windows never save history.", _historyToggle),
+            Row("Clear browsing data", "Remove history, download records, and cookies and cached files from PBrowser. Bookmarks, settings, and saved passwords are kept.", _clearDataButton)));
+        panel.Children.Add(Group("Reset browser",
+            Row("Reset browser", "Restore default settings and remove all bookmarks, history, downloads, passwords, and site data. This cannot be undone.", _resetBrowserButton)));
+        panel.Children.Add(Group("Security",
+            Row("Private windows", "InPrivate windows use a separate private session. History, cookies, and password save prompts are not saved. Downloads still go to disk."),
+            Row("Password vault", "Saved logins are encrypted on this device with AES-256-GCM and PBKDF2-SHA256 (600,000 iterations). The vault locks when PBrowser closes.")));
+        return panel;
+    }
+
+    // ------------------------------------------------------------------
+    // Performance
+    // ------------------------------------------------------------------
+
+    private StackPanel BuildPerformanceSection()
+    {
+        var panel = new StackPanel { Spacing = 18 };
+        panel.Children.Add(Header("Performance", "Choose how PBrowser uses memory and keeps its engine current."));
+        panel.Children.Add(Group("Memory",
+            Row("Memory Saver", "Suspend tabs that are not active to use less memory. A suspended tab resumes where you left off when you open it again.", _memorySaverToggle)));
+        panel.Children.Add(Group("Rendering engine",
+            Row("Automatic engine updates", "Check for and install Chromium engine updates in the background. A new engine version takes effect after PBrowser restarts.", _autoUpdateToggle)));
+        return panel;
+    }
+
+    // ------------------------------------------------------------------
+    // Appearance
+    // ------------------------------------------------------------------
+
+    private StackPanel BuildAppearanceSection()
+    {
+        var panel = new StackPanel { Spacing = 18 };
+        panel.Children.Add(Header("Appearance", "Change how PBrowser looks and which browser controls it shows."));
+
+        _customizeButton = Fluent.SecondaryButton("Customize", async (_, _) => await _context.CustomizeChromeAsync(), glyph: "\uE70F");
+
+        panel.Children.Add(Group("Theme",
+            Row("Theme", "Choose light, dark, or follow the Windows setting.", _themeCombo),
+            Row("Mica backdrop", "Use the Windows 11 Mica material behind tabs, the new tab page, and settings. PBrowser falls back to Acrylic or a solid color when Mica is unavailable.", _materialToggle, _backdropText),
+            Row("Rounded page frame", "Give the web page rounded corners and a thin frame around it, with a small gap from the window edge. Turn off to let the page fill the window. Full screen always fills the window.", _pageFrameToggle)));
+        panel.Children.Add(Group("Browser controls",
+            Row("Bookmarks bar", "Show your bookmarks in a bar under the address bar.", _bookmarksToggle),
+            Row("Show sidebar", "Show the sidebar with pinned apps and hub buttons next to the page.", _sidebarToggle),
+            Row("Sidebar position", "Place the sidebar on the left or on the right side of the window.", _sidebarPositionCombo),
+            Row("Toolbar and sidebar buttons", "Choose which buttons appear on the toolbar and in the sidebar, and pin apps to the sidebar.", _customizeButton)));
+        return panel;
+    }
+
+    // ------------------------------------------------------------------
+    // Search engines
+    // ------------------------------------------------------------------
+
+    private StackPanel BuildSearchEnginesSection()
+    {
+        var panel = new StackPanel { Spacing = 18 };
+        panel.Children.Add(Header("Search engines", "The active search engine is used for searches from the address bar, the new tab page, and the Home search box."));
+
+        var body = new StackPanel();
+        var groupName = "pb-search-" + Guid.NewGuid().ToString("N");
+        var engines = SearchEngines.All;
+        for (var i = 0; i < engines.Count; i++)
+        {
+            var engine = engines[i];
+            var text = new StackPanel { Spacing = 1 };
+            text.Children.Add(Fluent.Strong(engine.Name, 14, Palette.TextPrimary));
+            text.Children.Add(Fluent.Caption(UrlHelper.GetDisplayHost(engine.SearchUrlTemplate)));
+
+            var radio = new RadioButton
+            {
+                Content = text,
+                GroupName = groupName,
+                Tag = engine.Name,
+                MinWidth = 0,
+                Padding = new Thickness(6, 10, 6, 10),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left
+            };
+            var engineName = engine.Name;
+            radio.Checked += async (_, _) =>
+            {
+                if (_loading)
+                    return;
+                await SaveAsync(settings => settings.SearchEngine = engineName);
+            };
+            _engineRadios.Add((radio, engine.Name));
+            body.Children.Add(radio);
+            if (i < engines.Count - 1)
+                body.Children.Add(Fluent.Divider());
+        }
+        panel.Children.Add(Fluent.Card(body, padding: 4, radius: 10));
+        panel.Children.Add(Fluent.Caption("Search suggestions from history and bookmarks are shown in the address bar for every engine.", wrap: true));
+        return panel;
+    }
+
+    // ------------------------------------------------------------------
+    // On startup
+    // ------------------------------------------------------------------
+
+    private StackPanel BuildStartupSection()
+    {
+        var panel = new StackPanel { Spacing = 18 };
+        panel.Children.Add(Header("On startup", "Choose what PBrowser opens when it starts."));
+
+        panel.Children.Add(Group("When PBrowser starts",
+            StartupRow(_startupNewTabRadio),
+            StartupRow(_startupContinueRadio),
+            StartupRow(_startupOpenPageRadio)));
+
+        var urlRow = Row("Page address", "Enter a full web address, for example https://example.com.", _startupUrlBox);
+        _startupUrlBox.Width = 320;
+        panel.Children.Add(Group("", urlRow));
+        panel.Children.Add(Fluent.Caption("A web address passed on the command line still opens in the first tab. Private windows always start on the New Tab page and are never restored.", wrap: true));
+        return panel;
+    }
+
+    private static Grid StartupRow(RadioButton radio)
+    {
+        radio.MinWidth = 0;
+        radio.Padding = new Thickness(8, 10, 8, 10);
+        radio.HorizontalAlignment = HorizontalAlignment.Stretch;
+        radio.HorizontalContentAlignment = HorizontalAlignment.Left;
+        var grid = new Grid();
+        grid.Children.Add(radio);
+        return grid;
+    }
+
+    // ------------------------------------------------------------------
+    // Languages
+    // ------------------------------------------------------------------
+
+    private StackPanel BuildLanguagesSection()
+    {
+        var panel = new StackPanel { Spacing = 18 };
+        panel.Children.Add(Header("Languages", "Choose the language that websites and the rendering engine receive."));
+        panel.Children.Add(Group("Language",
+            Row("Preferred language", "Websites receive this language in the Accept-Language header, and WebView2 uses it for its menus and dialogs. It applies after you restart PBrowser.", _languageCombo),
+            Row("PBrowser interface", "The PBrowser menus, settings, and messages are in English.")));
+        return panel;
+    }
+
+    // ------------------------------------------------------------------
+    // Flags
+    // ------------------------------------------------------------------
+
+    private StackPanel BuildFlagsSection()
+    {
+        var panel = new StackPanel { Spacing = 18 };
+        panel.Children.Add(Header("Flags", "Change how the Chromium engine behaves. Flags are for testing and for fixing problems; keep them off unless you need them."));
+        panel.Children.Add(Group("Rendering",
+            Row("Dark color scheme for websites", "Websites that support dark mode use their dark colors (prefers-color-scheme: dark). Pages without a dark theme stay light. Open pages can change as soon as the flag changes.", _forceDarkModeToggle),
+            Row("Disable hardware acceleration", "Render pages with the CPU instead of the graphics card. This takes effect after PBrowser restarts. It uses more CPU and can fix display problems on some PCs.", _disableHardwareAccelerationToggle)));
+        panel.Children.Add(Fluent.Caption("A flag that is off uses the default engine behavior. To open this page again, type pbrowser://flags in the address bar.", wrap: true));
+        return panel;
+    }
+
+    // ------------------------------------------------------------------
+    // About
+    // ------------------------------------------------------------------
+
+    private StackPanel BuildAboutSection()
+    {
+        var panel = new StackPanel { Spacing = 18 };
+        panel.Children.Add(Header("About", "Version information for PBrowser and the components it uses."));
+
+        var openDataFolderButton = Fluent.SecondaryButton("Open folder", (_, _) => OpenDataFolder(), glyph: "\uE8B7");
+
+        var engineStatus = new StackPanel { Spacing = 2 };
+        engineStatus.Children.Add(_runtimeText);
+        engineStatus.Children.Add(_updateStatusText);
+        panel.Children.Add(Group("PBrowser",
+            ValueRow("PBrowser", "A Windows-native Chromium browser built with WinUI 3 and the Edge WebView2 engine.", _appVersionText),
+            Row("Chromium engine", "Pages render with the Chromium-based Microsoft Edge WebView2 runtime.", _checkUpdatesButton, engineStatus),
+            ValueRow("Windows", "The version of Windows that PBrowser is running on.", _windowsText),
+            ValueRow(".NET runtime", "The .NET runtime that runs PBrowser.", _dotnetText),
+            ValueRow("Process architecture", "The CPU architecture of this PBrowser process.", _architectureText),
+            ValueRow("Window material", "The backdrop that is active for this window.", _materialText),
+            Row("Data folder", "Settings, profiles, history, bookmarks, downloads, the encrypted vault, and WebView2 data are kept here.", openDataFolderButton, _dataFolderText)));
+        return panel;
+    }
+
+    // ------------------------------------------------------------------
+    // Events and saving
+    // ------------------------------------------------------------------
+
+    private void WireEvents()
+    {
+        _offerSaveToggle.Toggled += async (_, _) =>
+        {
+            if (_loading) return;
+            var value = _offerSaveToggle.IsOn;
+            await SaveAsync(settings => settings.OfferSavePasswords = value);
+        };
+        _autoLockCombo.SelectionChanged += async (_, _) =>
+        {
+            if (_loading || _autoLockCombo.SelectedIndex < 0 || _autoLockCombo.SelectedIndex >= AutoLockValues.Length) return;
+            var minutes = AutoLockValues[_autoLockCombo.SelectedIndex];
+            await SaveAsync(settings => settings.AutoLockMinutes = minutes);
+        };
+        _historyToggle.Toggled += async (_, _) =>
+        {
+            if (_loading) return;
+            var value = _historyToggle.IsOn;
+            await SaveAsync(settings => settings.SaveHistory = value);
+        };
+        _memorySaverToggle.Toggled += async (_, _) =>
+        {
+            if (_loading) return;
+            var value = _memorySaverToggle.IsOn;
+            await SaveAsync(settings => settings.MemorySaver = value);
+        };
+        _autoUpdateToggle.Toggled += async (_, _) =>
+        {
+            if (_loading) return;
+            var value = _autoUpdateToggle.IsOn;
+            await SaveAsync(settings => settings.AutoUpdateChromium = value);
+        };
+        _themeCombo.SelectionChanged += async (_, _) =>
+        {
+            if (_loading || _themeCombo.SelectedItem is not string theme) return;
+            await SaveAsync(settings => settings.Theme = theme);
+        };
+        _materialToggle.Toggled += async (_, _) =>
+        {
+            if (_loading) return;
+            var value = _materialToggle.IsOn;
+            await SaveAsync(settings => settings.UseMica = value);
+        };
+        _pageFrameToggle.Toggled += async (_, _) =>
+        {
+            if (_loading) return;
+            var value = _pageFrameToggle.IsOn;
+            await SaveAsync(settings => settings.ShowPageFrame = value);
+        };
+        _bookmarksToggle.Toggled += async (_, _) =>
+        {
+            if (_loading) return;
+            var value = _bookmarksToggle.IsOn;
+            await SaveAsync(settings => settings.ShowBookmarksBar = value);
+        };
+        _sidebarToggle.Toggled += async (_, _) =>
+        {
+            if (_loading) return;
+            var value = _sidebarToggle.IsOn;
+            await SaveAsync(settings => settings.ShowSidebar = value);
+        };
+        _sidebarPositionCombo.SelectionChanged += async (_, _) =>
+        {
+            if (_loading || _sidebarPositionCombo.SelectedItem is not string position) return;
+            await SaveAsync(settings => settings.SidebarPosition = position);
+        };
+        _startupNewTabRadio.Checked += async (_, _) => await SaveStartupBehaviorAsync(BrowserSettings.StartupNewTab);
+        _startupContinueRadio.Checked += async (_, _) => await SaveStartupBehaviorAsync(BrowserSettings.StartupContinue);
+        _startupOpenPageRadio.Checked += async (_, _) =>
+        {
+            await SaveStartupBehaviorAsync(BrowserSettings.StartupOpenPage);
+            if (!_loading && _startupOpenPageRadio.IsChecked == true)
+                _startupUrlBox.Focus(FocusState.Programmatic);
+        };
+        _startupUrlBox.LostFocus += async (_, _) => await SaveStartupUrlAsync();
+        _startupUrlBox.KeyDown += async (_, e) =>
+        {
+            if (e.Key == Windows.System.VirtualKey.Enter)
+            {
+                e.Handled = true;
+                await SaveStartupUrlAsync();
+            }
+        };
+        _languageCombo.SelectionChanged += async (_, _) =>
+        {
+            if (_loading) return;
+            var index = _languageCombo.SelectedIndex;
+            var code = index <= 0 ? LanguageCatalog.SystemCode : LanguageCatalog.All[Math.Min(index - 1, LanguageCatalog.All.Count - 1)].Code;
+            await SaveAsync(settings => settings.PreferredLanguage = code);
+        };
+        _forceDarkModeToggle.Toggled += async (_, _) =>
+        {
+            if (_loading) return;
+            var value = _forceDarkModeToggle.IsOn;
+            await SaveAsync(settings => settings.ForceDarkMode = value);
+        };
+        _disableHardwareAccelerationToggle.Toggled += async (_, _) =>
+        {
+            if (_loading) return;
+            var value = _disableHardwareAccelerationToggle.IsOn;
+            await SaveAsync(settings => settings.DisableHardwareAcceleration = value);
+        };
+    }
+
+    private async Task SaveStartupBehaviorAsync(string behavior)
+    {
+        if (_loading)
+            return;
+        _startupUrlBox.IsEnabled = behavior == BrowserSettings.StartupOpenPage;
+        if (_context.Services.Settings.Current.StartupBehavior == behavior)
+            return;
+        await SaveAsync(settings => settings.StartupBehavior = behavior);
+    }
+
+    private async Task SaveStartupUrlAsync()
+    {
+        if (_loading || !_startupUrlBox.IsEnabled)
+            return;
+
+        var text = _startupUrlBox.Text.Trim();
+        if (text.Length == 0)
+        {
+            if (_context.Services.Settings.Current.StartupUrl.Length > 0)
+                await SaveAsync(settings => settings.StartupUrl = "");
+            return;
+        }
+
+        if (!UrlHelper.TryNormalizeSiteUrl(text, out var normalized))
+        {
+            _context.Notify("Enter a full web address, for example https://example.com.", NoticeKind.Warning);
+            _startupUrlBox.Text = _context.Services.Settings.Current.StartupUrl;
+            return;
+        }
+
+        if (string.Equals(_context.Services.Settings.Current.StartupUrl, normalized, StringComparison.OrdinalIgnoreCase))
+            return;
+        var value = normalized;
+        await SaveAsync(settings => settings.StartupUrl = value, "Startup page saved");
+    }
+
+    private async Task SaveAsync(Action<BrowserSettings> change, string? notice = null)
+    {
+        try
+        {
+            var updated = SettingsStore.Clone(_context.Services.Settings.Current);
+            change(updated);
+            await _context.Services.Settings.SaveAsync(updated);
+            _context.SettingsChanged();
+            Refresh();
+            if (notice is not null)
+                _context.Notify(notice, NoticeKind.Success);
+        }
+        catch (Exception ex)
+        {
+            _context.Notify("Could not save settings: " + ex.Message, NoticeKind.Error);
+            Refresh();
+        }
+    }
+
+    private async Task CheckForUpdatesAsync()
+    {
+        if (_checkingUpdates)
+            return;
+        _checkingUpdates = true;
+        _checkUpdatesButton.IsEnabled = false;
+        _updateStatusText.Text = "Checking for updates…";
+        try
+        {
+            await _context.CheckForChromiumUpdatesAsync();
+        }
+        catch (Exception ex)
+        {
+            _context.Notify("Could not check for Chromium engine updates: " + ex.Message, NoticeKind.Error);
+        }
+        finally
+        {
+            _checkingUpdates = false;
+            _checkUpdatesButton.IsEnabled = true;
+            Refresh();
+        }
+    }
+
+    private async Task ShowClearDialogAsync()
+    {
+        var xamlRoot = _context.GetXamlRoot();
+        if (xamlRoot is null)
+            return;
+
+        var history = new CheckBox { Content = "Browsing history", IsChecked = true };
+        var downloads = new CheckBox { Content = "Download records (downloaded files stay on disk)", IsChecked = true };
+        var siteData = new CheckBox { Content = "Cookies and cached site data", IsChecked = true };
+
+        var panel = new StackPanel { Spacing = 12, MinWidth = 360 };
+        panel.Children.Add(Fluent.Text("Choose what to remove. Bookmarks, settings, profiles, and saved passwords are kept.", 13, null, Palette.TextSecondary, wrap: true));
+        panel.Children.Add(history);
+        panel.Children.Add(downloads);
+        panel.Children.Add(siteData);
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = xamlRoot,
+            Title = "Clear browsing data",
+            Content = panel,
+            PrimaryButtonText = "Clear data",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary
+        };
+
+        ContentDialogResult result;
+        try
+        {
+            result = await dialog.ShowAsync();
+        }
+        catch
+        {
+            return;
+        }
+        if (result != ContentDialogResult.Primary)
+            return;
+
+        var clearHistory = history.IsChecked == true;
+        var clearDownloads = downloads.IsChecked == true;
+        var clearSiteData = siteData.IsChecked == true;
+        if (!clearHistory && !clearDownloads && !clearSiteData)
+        {
+            _context.Notify("Nothing was selected, so nothing was cleared.", NoticeKind.Informational);
+            return;
+        }
+
+        try
+        {
+            await _context.ClearBrowsingDataAsync(clearHistory, clearDownloads, clearSiteData);
+            _context.Notify("Selected browsing data cleared", NoticeKind.Success);
+        }
+        catch (Exception ex)
+        {
+            _context.Notify("Could not clear browsing data: " + ex.Message, NoticeKind.Error);
+        }
+    }
+
+    private async Task ShowResetBrowserDialogAsync()
+    {
+        var xamlRoot = _context.GetXamlRoot();
+        if (xamlRoot is null)
+            return;
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = xamlRoot,
+            Title = "Reset browser?",
+            Content = "This removes all bookmarks, history, downloads, passwords, site data, and settings. This cannot be undone.",
+            PrimaryButtonText = "Reset",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close
+        };
+
+        ContentDialogResult result;
+        try
+        {
+            result = await dialog.ShowAsync();
+        }
+        catch
+        {
+            return;
+        }
+        if (result != ContentDialogResult.Primary)
+            return;
+
+        try
+        {
+            await _context.Services.Bookmarks.ClearAsync();
+            await _context.Services.History.ClearAsync();
+            await _context.Services.Downloads.ClearAsync();
+            _context.Services.Vault.Reset();
+            _context.Services.SitePermissions.ClearAll();
+            _context.Services.Sessions.Clear();
+            _context.Services.Favicons.ClearAll();
+            _context.Services.ExtensionFolders.ClearAll();
+            await _context.Services.Settings.ResetAsync();
+            await _context.ClearBrowsingDataAsync(true, true, true);
+            _context.Notify("Browser reset. Restart PBrowser to finish.", NoticeKind.Success);
+        }
+        catch (Exception ex)
+        {
+            _context.Notify("Could not reset browser: " + ex.Message, NoticeKind.Error);
+        }
+    }
+
+    private void OpenDataFolder()
+    {
+        try
+        {
+            Directory.CreateDirectory(_context.Services.Paths.Root);
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{_context.Services.Paths.Root}\"") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            _context.Notify("Could not open the data folder: " + ex.Message, NoticeKind.Error);
+        }
+    }
+
+    private static int IndexOfAutoLock(int minutes)
+    {
+        var index = Array.IndexOf(AutoLockValues, minutes);
+        return index >= 0 ? index : 2;
+    }
+
+    private static int LanguageIndex(string? code)
+    {
+        var normalized = LanguageCatalog.Normalize(code);
+        if (normalized.Length == 0)
+            return 0;
+        for (var i = 0; i < LanguageCatalog.All.Count; i++)
+        {
+            if (LanguageCatalog.All[i].Code == normalized)
+                return i + 1;
+        }
+        return 0;
+    }
+}
