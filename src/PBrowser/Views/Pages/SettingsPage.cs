@@ -85,6 +85,8 @@ public sealed class SettingsPage : UserControl
     private readonly ComboBox _sidebarPositionCombo;
     private readonly ComboBox _accentModeCombo;
     private readonly TextBox _accentColorBox;
+    private readonly ColorPicker _colorPicker;
+    private readonly StackPanel _presetColorsPanel;
     private Button _customizeButton = null!;
 
     // Import from other browsers
@@ -147,6 +149,39 @@ public sealed class SettingsPage : UserControl
         _accentModeCombo = Fluent.ComboBox(new[] { "System", "Custom" }, settings.UseSystemAccentColor ? "System" : "Custom", 160);
         _accentColorBox = Fluent.TextBox("#0078D4", settings.AccentColor, 14);
         _accentColorBox.IsEnabled = !settings.UseSystemAccentColor;
+        _colorPicker = new ColorPicker
+        {
+            IsColorSliderVisible = true,
+            IsColorChannelTextInputVisible = true,
+            IsHexInputVisible = true,
+            IsAlphaEnabled = false,
+            Color = ParseHexColor(settings.AccentColor)
+        };
+        _colorPicker.IsEnabled = !settings.UseSystemAccentColor;
+        _presetColorsPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(4, 0, 0, 0) };
+        foreach (var hex in new[] { "#0078D4", "#107C10", "#D83B01", "#5C2D91", "#00B294", "#FFB900", "#E81123", "#0099BC" })
+        {
+            var button = new Button
+            {
+                Width = 32,
+                Height = 32,
+                Margin = new Thickness(0, 0, 0, 0),
+                Background = new SolidColorBrush(ParseHexColor(hex)),
+                BorderBrush = Palette.CardStroke,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Content = ""
+            };
+            ToolTipService.SetToolTip(button, hex);
+            button.Click += async (_, _) =>
+            {
+                if (_loading) return;
+                _accentColorBox.Text = hex;
+                _colorPicker.Color = ParseHexColor(hex);
+                await SaveAsync(settings => settings.AccentColor = hex);
+            };
+            _presetColorsPanel.Children.Add(button);
+        }
 
         var groupName = "pb-settings-" + Guid.NewGuid().ToString("N");
         _startupNewTabRadio = new RadioButton { GroupName = groupName, Content = StartupContent("Open the New Tab page", "Start with the search box, quick links, and recent history.") };
@@ -222,6 +257,8 @@ public sealed class SettingsPage : UserControl
             _accentModeCombo.SelectedItem = settings.UseSystemAccentColor ? "System" : "Custom";
             _accentColorBox.Text = settings.AccentColor;
             _accentColorBox.IsEnabled = !settings.UseSystemAccentColor;
+            _colorPicker.Color = ParseHexColor(settings.AccentColor);
+            _colorPicker.IsEnabled = !settings.UseSystemAccentColor;
             _materialToggle.IsOn = settings.UseMica;
             _pageFrameToggle.IsOn = settings.ShowPageFrame;
             _bookmarksToggle.IsOn = settings.ShowBookmarksBar;
@@ -1011,6 +1048,11 @@ public sealed class SettingsPage : UserControl
         panel.Children.Add(Group("Accent colour",
             Row("Accent colour", "Use the Windows accent colour or choose your own.", _accentModeCombo),
             Row("Custom colour", "Hex colour such as #0078D4. Used when Accent colour is set to Custom.", _accentColorBox)));
+        var customColourPanel = new StackPanel { Spacing = 10, Padding = new Thickness(16, 12, 16, 12) };
+        customColourPanel.Children.Add(Fluent.Caption("Pick a colour or choose a preset. Used when Accent colour is set to Custom."));
+        customColourPanel.Children.Add(_colorPicker);
+        customColourPanel.Children.Add(_presetColorsPanel);
+        panel.Children.Add(Group("Colour picker", customColourPanel));
         panel.Children.Add(Group("Browser controls",
             Row("Bookmarks bar", "Show your bookmarks in a bar under the address bar.", _bookmarksToggle),
             Row("Show sidebar", "Show the sidebar with pinned apps and hub buttons next to the page.", _sidebarToggle),
@@ -1159,6 +1201,24 @@ public sealed class SettingsPage : UserControl
     // Events and saving
     // ------------------------------------------------------------------
 
+    private static Windows.UI.Color ParseHexColor(string? hex)
+    {
+        var value = (hex ?? "").Trim();
+        if (value.StartsWith("#", StringComparison.Ordinal))
+            value = value[1..];
+        if (value.Length == 6)
+            value = "FF" + value;
+        if (value.Length != 8)
+            return Windows.UI.Color.FromArgb(255, 0, 120, 212);
+        if (!uint.TryParse(value, System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out var parsed))
+            return Windows.UI.Color.FromArgb(255, 0, 120, 212);
+        return Windows.UI.Color.FromArgb(
+            (byte)((parsed >> 24) & 0xFF),
+            (byte)((parsed >> 16) & 0xFF),
+            (byte)((parsed >> 8) & 0xFF),
+            (byte)(parsed & 0xFF));
+    }
+
     private void WireEvents()
     {
         _offerSaveToggle.Toggled += async (_, _) =>
@@ -1278,11 +1338,20 @@ public sealed class SettingsPage : UserControl
                     settings.AccentColor = "";
             });
             _accentColorBox.IsEnabled = !useSystem;
+            _colorPicker.IsEnabled = !useSystem;
+            _presetColorsPanel.Opacity = useSystem ? 0.4 : 1.0;
         };
         _accentColorBox.LostFocus += async (_, _) =>
         {
             if (_loading) return;
             var hex = _accentColorBox.Text.Trim();
+            await SaveAsync(settings => settings.AccentColor = hex);
+        };
+        _colorPicker.ColorChanged += async (_, _) =>
+        {
+            if (_loading) return;
+            var hex = $"#{_colorPicker.Color.R:X2}{_colorPicker.Color.G:X2}{_colorPicker.Color.B:X2}";
+            _accentColorBox.Text = hex;
             await SaveAsync(settings => settings.AccentColor = hex);
         };
     }
