@@ -256,6 +256,28 @@ public sealed partial class MainWindow
         KeepFocusInAddressBar();
     }
 
+    private void KeepFocusInAddressBar()
+    {
+        void Refocus()
+        {
+            if (!_suggestionsPopup.IsOpen)
+                return;
+            if (_addressBar.FocusState == FocusState.Unfocused)
+            {
+                _addressBar.Focus(FocusState.Programmatic);
+                _addressBar.SelectionStart = _addressBar.Text.Length;
+            }
+        }
+
+        Refocus();
+        var queue = _addressBar.DispatcherQueue;
+        if (queue is not null)
+        {
+            queue.TryEnqueue(Refocus);
+            queue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, Refocus);
+        }
+    }
+
     private static readonly System.Net.Http.HttpClient _searchSuggestionClient = new() { Timeout = TimeSpan.FromSeconds(3) };
 
     private static async Task<List<string>> FetchSearchSuggestionsAsync(string query)
