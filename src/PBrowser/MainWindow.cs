@@ -951,6 +951,8 @@ public sealed partial class MainWindow : Window
         };
 
         Fluent.CenterTextBoxText(_addressBar);
+        foreach (var key in new[] { "TextControlBackground", "TextControlBackgroundPointerOver", "TextControlBackgroundFocused", "TextControlBackgroundDisabled", "TextControlBorderBrush", "TextControlBorderBrushPointerOver", "TextControlBorderBrushFocused", "TextControlBorderBrushDisabled" })
+            _addressBar.Resources[key] = _transparentBrush;
         _addressBar.CanDrag = true;
         _addressBar.DragStarting += (_, e) =>
         {

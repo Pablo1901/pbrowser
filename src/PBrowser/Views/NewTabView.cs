@@ -154,6 +154,9 @@ public sealed class NewTabView : UserControl
             Margin = new Thickness(0, 0, 14, 0)
         };
         Fluent.CenterTextBoxText(_searchBox);
+        var transparentBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        foreach (var key in new[] { "TextControlBackground", "TextControlBackgroundPointerOver", "TextControlBackgroundFocused", "TextControlBackgroundDisabled", "TextControlBorderBrush", "TextControlBorderBrushPointerOver", "TextControlBorderBrushFocused", "TextControlBorderBrushDisabled" })
+            _searchBox.Resources[key] = transparentBrush;
         Grid.SetColumn(_searchBox, 1);
         _searchBox.KeyDown += (_, e) =>
         {
