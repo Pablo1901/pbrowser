@@ -524,6 +524,79 @@ public static class BrowserScripts
         })()
         """;
 
+    /// <summary>Injects a small dropdown under login fields listing saved passwords for the site.</summary>
+    public const string PasswordAutofillScript = """
+        (() => {
+          if (!window.chrome || !window.chrome.webview) return;
+
+          let activeInput = null;
+          let dropdown = null;
+
+          const hideDropdown = () => {
+            if (dropdown) { try { dropdown.remove(); } catch (e) {} dropdown = null; }
+          };
+
+          const fillFrom = (username) => {
+            try {
+              window.chrome.webview.postMessage({ source: 'pbbrowser', type: 'password-fill', payload: { username: username, url: location.href } });
+            } catch (e) {}
+          };
+
+          const showDropdown = (items) => {
+            hideDropdown();
+            if (!items || !items.length || !activeInput) return;
+            const rect = activeInput.getBoundingClientRect();
+            dropdown = document.createElement('div');
+            dropdown.style.cssText = 'position:fixed;z-index:2147483647;left:' + rect.left + 'px;top:' + (rect.bottom + 4) + 'px;min-width:220px;max-width:320px;background:#fff;border:1px solid #ccc;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:4px;font-family:system-ui,sans-serif;font-size:13px;color:#111;';
+            items.forEach((item) => {
+              const btn = document.createElement('button');
+              btn.type = 'button';
+              btn.textContent = item.username ? (item.title + ' — ' + item.username) : item.title;
+              btn.style.cssText = 'display:block;width:100%;text-align:left;border:0;background:transparent;padding:8px 10px;border-radius:6px;cursor:pointer;';
+              btn.onmouseenter = () => { btn.style.background = '#eef3fb'; };
+              btn.onmouseleave = () => { btn.style.background = 'transparent'; };
+              btn.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); fillFrom(item.username || ''); hideDropdown(); };
+              dropdown.appendChild(btn);
+            });
+            const manage = document.createElement('button');
+            manage.type = 'button';
+            manage.textContent = 'Manage passwords';
+            manage.style.cssText = 'display:block;width:100%;text-align:left;border:0;background:transparent;padding:8px 10px;border-radius:6px;cursor:pointer;color:#005a9e;';
+            manage.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); try { window.chrome.webview.postMessage({ source: 'pbbrowser', type: 'open-passwords', payload: {} }); } catch (e) {} hideDropdown(); };
+            dropdown.appendChild(manage);
+            document.body.appendChild(dropdown);
+          };
+
+          try {
+            window.chrome.webview.addEventListener('message', (e) => {
+              const msg = e && e.data;
+              if (!msg || msg.source !== 'pbbrowser') return;
+              if (msg.type === 'password-list') showDropdown(msg.payload);
+            });
+          } catch (e) {}
+
+          const requestPasswords = () => {
+            try { window.chrome.webview.postMessage({ source: 'pbbrowser', type: 'password-query', payload: { url: location.href } }); } catch (e) {}
+          };
+
+          document.addEventListener('focusin', (e) => {
+            const t = e && e.target;
+            if (!t || t.tagName !== 'INPUT') return;
+            const type = (t.type || '').toLowerCase();
+            if (type !== 'password' && type !== 'text' && type !== 'email' && type !== 'tel') return;
+            if (!document.querySelector('input[type="password"]')) return;
+            activeInput = t;
+            requestPasswords();
+          }, true);
+
+          document.addEventListener('click', (e) => {
+            if (dropdown && !dropdown.contains(e.target) && e.target !== activeInput) hideDropdown();
+          }, true);
+          window.addEventListener('scroll', hideDropdown, true);
+          window.addEventListener('resize', hideDropdown, true);
+        })()
+        """;
+
     /// <summary>Calls a command (play, pause, toggle, next, previous) in the page media script.</summary>
     public static string BuildMediaCommandScript(string command)
     {

@@ -181,6 +181,7 @@ public sealed partial class MainWindow
 
         await core.AddScriptToExecuteOnDocumentCreatedAsync(BrowserScripts.ShortcutScript);
         await core.AddScriptToExecuteOnDocumentCreatedAsync(BrowserScripts.PasswordCaptureScript);
+        await core.AddScriptToExecuteOnDocumentCreatedAsync(BrowserScripts.PasswordAutofillScript);
         await core.AddScriptToExecuteOnDocumentCreatedAsync(BrowserScripts.StoreInstallScript);
         await core.AddScriptToExecuteOnDocumentCreatedAsync(BrowserScripts.MediaSessionScript);
     }
@@ -629,6 +630,22 @@ public sealed partial class MainWindow
                 if (root.TryGetProperty("payload", out var mediaPayload))
                     HandleMediaState(tab, mediaPayload);
             }
+            else if (type == "password-query")
+            {
+                _ = HandlePasswordQueryAsync(tab);
+            }
+            else if (type == "password-fill")
+            {
+                var username = "";
+                if (root.TryGetProperty("payload", out var fillPayload) &&
+                    fillPayload.TryGetProperty("username", out var usernameElement))
+                    username = usernameElement.GetString() ?? "";
+                _ = HandlePasswordFillAsync(tab, username);
+            }
+            else if (type == "open-passwords")
+            {
+                try { DispatcherQueue?.TryEnqueue(() => OpenHub(HubSection.Passwords)); } catch { }
+            }
         }
         catch (JsonException)
         {
@@ -659,6 +676,54 @@ public sealed partial class MainWindow
             tab.MediaUpdatedAt = Environment.TickCount64;
         }
         UpdateMediaUi();
+    }
+
+    private async Task HandlePasswordQueryAsync(BrowserTab tab)
+    {
+        try
+        {
+            if (!_tabs.Contains(tab) || tab.Kind != BrowserTabKind.Web || !_services.Vault.IsUnlocked)
+                return;
+            var core = tab.WebView?.CoreWebView2;
+            if (core is null)
+                return;
+            var matches = _services.Vault.FindForUrl(tab.Url).Take(8).ToList();
+            if (matches.Count == 0)
+                return;
+            var payload = matches.Select(m => new { title = m.Title, username = m.Username }).ToArray();
+            var json = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                source = "pbbrowser",
+                type = "password-list",
+                payload
+            });
+            core.PostWebMessageAsJson(json);
+        }
+        catch
+        {
+            // The autofill helper is an add-on; never let it break the page.
+        }
+    }
+
+    private async Task HandlePasswordFillAsync(BrowserTab tab, string username)
+    {
+        try
+        {
+            if (!_tabs.Contains(tab) || tab.Kind != BrowserTabKind.Web || !_services.Vault.IsUnlocked)
+                return;
+            var matches = _services.Vault.FindForUrl(tab.Url);
+            PasswordEntry? entry = matches.FirstOrDefault(e =>
+                string.Equals(e.Username ?? "", username, StringComparison.OrdinalIgnoreCase));
+            if (entry is null && matches.Count == 1)
+                entry = matches[0];
+            if (entry is null)
+                return;
+            await FillCredentialAsync(tab, entry);
+        }
+        catch
+        {
+            // Ignore fill failures.
+        }
     }
 
     // ------------------------------------------------------------------
