@@ -1008,9 +1008,30 @@ public sealed partial class MainWindow : Window
         RebuildToolbarItems();
 
         var toolbarFlyout = new MenuFlyout();
-        var reopenClosedTabItem = new MenuFlyoutItem { Text = "Reopen closed tab" };
-        reopenClosedTabItem.Click += (_, _) => ReopenClosedTab();
-        toolbarFlyout.Items.Add(reopenClosedTabItem);
+        toolbarFlyout.Opening += (_, _) =>
+        {
+            toolbarFlyout.Items.Clear();
+            var reopenClosedTabItem = new MenuFlyoutItem
+            {
+                Text = "Reopen closed tab",
+                IsEnabled = _closedTabs.Count > 0,
+                Icon = Fluent.Icon("\uE7A7", 14, Palette.TextPrimary)
+            };
+            reopenClosedTabItem.Click += (_, _) => ReopenClosedTab();
+            toolbarFlyout.Items.Add(reopenClosedTabItem);
+            if (_closedTabs.Count > 0)
+            {
+                var recentMenu = new MenuFlyoutSubItem { Text = "Recently closed" };
+                foreach (var closed in _closedTabs.Take(10))
+                {
+                    var item = new MenuFlyoutItem { Text = string.IsNullOrWhiteSpace(closed.Title) ? closed.Url : closed.Title };
+                    var url = closed.Url;
+                    item.Click += (_, _) => OpenNewTab(url, background: false);
+                    recentMenu.Items.Add(item);
+                }
+                toolbarFlyout.Items.Add(recentMenu);
+            }
+        };
         bar.ContextFlyout = toolbarFlyout;
 
         return bar;

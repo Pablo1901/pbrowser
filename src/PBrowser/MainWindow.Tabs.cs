@@ -680,10 +680,25 @@ public sealed partial class MainWindow
         AddFlyoutItem(flyout, "New tab", "\uE710", () => NewTab(), shortcut: "Ctrl+T");
         AddFlyoutItem(flyout, "Reload", "\uE72C", () => ReloadTab(tab), enabled: tab.Kind == BrowserTabKind.Web, shortcut: "Ctrl+R");
         AddFlyoutItem(flyout, "Duplicate", "\uE8C8", () => DuplicateTab(tab), enabled: tab.Kind == BrowserTabKind.Web);
-        AddFlyoutItem(flyout, tab.IsPinned ? "Unpin tab" : "Pin tab", "\uE718", () => TogglePinTab(tab), enabled: tab.Kind == BrowserTabKind.Web);
+        AddFlyoutItem(flyout, tab.IsPinned ? "Unpin tab" : "Pin tab", "\uE718", () => TogglePinTab(tab));
         AddFlyoutItem(flyout, "Close tab", "\uE711", () => CloseTab(tab), shortcut: "Ctrl+W");
         AddFlyoutItem(flyout, "Close other tabs", "\uE711", () => CloseOtherTabs(tab), enabled: _tabs.Count > 1);
         flyout.Items.Add(new MenuFlyoutSeparator());
+        if (_closedTabs.Count > 0)
+        {
+            var reopenItem = new MenuFlyoutItem { Text = "Reopen closed tab", Icon = Fluent.Icon("\uE7A7", 14, Palette.TextPrimary) };
+            reopenItem.Click += (_, _) => ReopenClosedTab();
+            flyout.Items.Add(reopenItem);
+            var recentMenu = new MenuFlyoutSubItem { Text = "Recently closed" };
+            foreach (var closed in _closedTabs.Take(10))
+            {
+                var item = new MenuFlyoutItem { Text = string.IsNullOrWhiteSpace(closed.Title) ? closed.Url : closed.Title };
+                var url = closed.Url;
+                item.Click += (_, _) => OpenNewTab(url, background: false);
+                recentMenu.Items.Add(item);
+            }
+            flyout.Items.Add(recentMenu);
+        }
         AddFlyoutItem(flyout, "Reopen closed tab", "\uE7A7", ReopenClosedTab, enabled: _closedTabs.Count > 0, shortcut: "Ctrl+Shift+T");
         flyout.ShowAt(tab.Root);
     }
