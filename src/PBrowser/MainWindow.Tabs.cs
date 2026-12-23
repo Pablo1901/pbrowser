@@ -888,13 +888,20 @@ public sealed partial class MainWindow
             };
             button.DragOver += (sender, e) =>
             {
-                e.AcceptedOperation = DataPackageOperation.Move | DataPackageOperation.Copy;
+                e.AcceptedOperation = DataPackageOperation.Move;
+                e.DragUIOverride.IsGlyphVisible = false;
+                e.DragUIOverride.Caption = "Move";
                 e.Handled = true;
+                if (sender is Button b)
+                    UpdateBookmarkDropIndicator(b, e);
             };
+            button.DragLeave += (_, _) => HideBookmarkDropIndicator();
             button.Drop += async (sender, e) =>
             {
                 e.Handled = true;
-                await HandleBookmarkDropAsync(e, bookmark.Id);
+                var index = _bookmarkDropIndex;
+                HideBookmarkDropIndicator();
+                await HandleBookmarkDropAsync(e, bookmark.Id, index);
             };
 
             // WinUI 3 cannot start a drag on a Button through CanDrag alone, so
@@ -969,7 +976,7 @@ public sealed partial class MainWindow
         DispatcherQueue?.TryEnqueue(UpdateBookmarkOverflow);
     }
 
-    private async Task HandleBookmarkDropAsync(DragEventArgs e, string? targetId)
+    private async Task HandleBookmarkDropAsync(DragEventArgs e, string? targetId, int? dropIndex = null)
     {
         e.Handled = true;
         try
@@ -987,7 +994,11 @@ public sealed partial class MainWindow
                         if (fromIndex >= 0)
                         {
                             int toIndex;
-                            if (targetId is null)
+                            if (dropIndex.HasValue)
+                            {
+                                toIndex = Math.Clamp(dropIndex.Value, 0, items.Count);
+                            }
+                            else if (targetId is null)
                                 toIndex = items.Count;
                             else
                             {
@@ -1226,6 +1237,41 @@ public sealed partial class MainWindow
         }
 
         flyout.ShowAt(_bookmarksOverflowButton);
+    }
+
+    private void UpdateBookmarkDropIndicator(Button? target, DragEventArgs e)
+    {
+        if (_bookmarksItems is null || _bookmarkDropIndicator is null)
+            return;
+        if (_bookmarksItems.Children.Contains(_bookmarkDropIndicator))
+            _bookmarksItems.Children.Remove(_bookmarkDropIndicator);
+
+        int index;
+        if (target is null)
+        {
+            index = _bookmarksItems.Children.Count;
+        }
+        else
+        {
+            var pos = e.GetCurrentPoint(target).Position;
+            var buttonIndex = _bookmarksItems.Children.IndexOf(target);
+            if (buttonIndex < 0)
+                buttonIndex = _bookmarksItems.Children.Count;
+            index = pos.X < (target.ActualWidth / 2.0) ? buttonIndex : buttonIndex + 1;
+        }
+        index = Math.Clamp(index, 0, _bookmarksItems.Children.Count);
+        _bookmarkDropIndex = index;
+        _bookmarkDropIndicator.Visibility = Visibility.Visible;
+        _bookmarksItems.Children.Insert(index, _bookmarkDropIndicator);
+    }
+
+    private void HideBookmarkDropIndicator()
+    {
+        if (_bookmarksItems is null || _bookmarkDropIndicator is null)
+            return;
+        if (_bookmarksItems.Children.Contains(_bookmarkDropIndicator))
+            _bookmarksItems.Children.Remove(_bookmarkDropIndicator);
+        _bookmarkDropIndicator.Visibility = Visibility.Collapsed;
     }
 
     private void UpdateBookmarkOverflow()

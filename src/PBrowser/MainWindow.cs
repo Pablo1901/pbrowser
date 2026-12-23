@@ -55,6 +55,8 @@ public sealed partial class MainWindow : Window
     private Border _bookmarksBar = null!;
     private ScrollViewer _bookmarksScroll = null!;
     private StackPanel _bookmarksItems = null!;
+    private Border _bookmarkDropIndicator = null!;
+    private int _bookmarkDropIndex;
     private Button _bookmarksOverflowButton = null!;
     private readonly List<Button> _bookmarkButtons = new();
     private string? _draggedBookmarkId;
@@ -1018,15 +1020,31 @@ public sealed partial class MainWindow : Window
             Margin = new Thickness(8, 0, 4, 0)
         };
         _bookmarksItems.AllowDrop = true;
+        _bookmarkDropIndicator = new Border
+        {
+            Width = 3,
+            Height = 24,
+            Background = Palette.Accent,
+            CornerRadius = new CornerRadius(2),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(1, 0, 1, 0),
+            Visibility = Visibility.Collapsed
+        };
         _bookmarksItems.DragOver += (s, e) =>
         {
-            e.AcceptedOperation = DataPackageOperation.Move | DataPackageOperation.Copy;
+            e.AcceptedOperation = DataPackageOperation.Move;
+            e.DragUIOverride.IsGlyphVisible = false;
+            e.DragUIOverride.Caption = "Move";
             e.Handled = true;
+            UpdateBookmarkDropIndicator(null, e);
         };
+        _bookmarksItems.DragLeave += (_, _) => HideBookmarkDropIndicator();
         _bookmarksItems.Drop += async (s, e) =>
         {
             e.Handled = true;
-            await HandleBookmarkDropAsync(e, null);
+            var index = _bookmarkDropIndex;
+            HideBookmarkDropIndicator();
+            await HandleBookmarkDropAsync(e, null, index);
         };
         _bookmarksScroll = new ScrollViewer
         {
