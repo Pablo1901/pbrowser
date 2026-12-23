@@ -1282,7 +1282,7 @@ public sealed partial class MainWindow
         }
         else
         {
-            var pos = e.GetCurrentPoint(target).Position;
+            var pos = e.GetPosition(target);
             var buttonIndex = _bookmarksItems.Children.IndexOf(target);
             if (buttonIndex < 0)
                 buttonIndex = _bookmarksItems.Children.Count;

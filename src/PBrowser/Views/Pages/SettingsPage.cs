@@ -87,7 +87,7 @@ public sealed class SettingsPage : UserControl
     private readonly TextBox _accentColorBox;
     private readonly ColorPicker _colorPicker;
     private readonly StackPanel _presetColorsPanel;
-    private readonly StackPanel _customColourPanel;
+    private StackPanel _customColourPanel = null!;
     private Button _customizeButton = null!;
 
     // Import from other browsers
