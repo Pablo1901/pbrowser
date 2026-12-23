@@ -214,7 +214,7 @@ public sealed partial class MainWindow
         Grid.SetColumn(mute, 2);
         grid.Children.Add(mute);
 
-        var close = Fluent.IconButton("\uE711", "Close tab", (_, _) => CloseTab(tab), 8, 20, 20, 4, null, Palette.TextSecondary);
+        var close = Fluent.IconButton("\uE711", "Close tab", (_, _) => CloseTab(tab), 12, 24, 24, 6, null, Palette.TextSecondary);
         close.Margin = new Thickness(0, 0, 6, 0);
         close.Tapped += (_, e) => e.Handled = true;
         Grid.SetColumn(close, 3);
