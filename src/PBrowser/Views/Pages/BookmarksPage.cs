@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.ApplicationModel.DataTransfer;
 using PBrowser.Core.Models;
@@ -170,9 +171,11 @@ public sealed class BookmarksPage : UserControl
         card.DragOver += (sender, e) =>
         {
             e.AcceptedOperation = DataPackageOperation.Move | DataPackageOperation.Copy;
+            e.Handled = true;
         };
         card.Drop += async (sender, e) =>
         {
+            e.Handled = true;
             try
             {
                 if (!e.DataView.Contains(StandardDataFormats.Text))
@@ -195,6 +198,55 @@ public sealed class BookmarksPage : UserControl
             }
             catch { }
         };
+
+        // WinUI 3 does not start a drag on a container that holds buttons through
+        // CanDrag alone, so start it manually once the pointer moves.
+        var cardDragAnchor = new Windows.Foundation.Point();
+        var cardDragStarted = false;
+        PointerEventHandler? cardMoved = null;
+        PointerEventHandler? cardReleased = null;
+        cardMoved = (_, e) =>
+        {
+            if (cardDragStarted)
+                return;
+            var current = e.GetCurrentPoint(card);
+            if (Math.Abs(current.Position.X - cardDragAnchor.X) < 4 &&
+                Math.Abs(current.Position.Y - cardDragAnchor.Y) < 4)
+                return;
+            cardDragStarted = true;
+            if (cardMoved is not null)
+                card.PointerMoved -= cardMoved;
+            if (cardReleased is not null)
+                card.PointerReleased -= cardReleased;
+            _ = card.StartDragAsync(current);
+        };
+        cardReleased = (_, _) =>
+        {
+            if (cardMoved is not null)
+                card.PointerMoved -= cardMoved;
+            if (cardReleased is not null)
+                card.PointerReleased -= cardReleased;
+        };
+        card.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
+        {
+            var point = e.GetCurrentPoint(card);
+            if (!point.Properties.IsLeftButtonPressed)
+                return;
+            cardDragAnchor = point.Position;
+            cardDragStarted = false;
+            if (cardMoved is not null)
+                card.PointerMoved += cardMoved;
+            if (cardReleased is not null)
+                card.PointerReleased += cardReleased;
+        }), true);
+        card.PointerCanceled += (_, _) =>
+        {
+            if (cardMoved is not null)
+                card.PointerMoved -= cardMoved;
+            if (cardReleased is not null)
+                card.PointerReleased -= cardReleased;
+        };
+
         return card;
     }
 

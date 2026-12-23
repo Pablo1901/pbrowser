@@ -185,6 +185,30 @@ public sealed class SettingsStore
         if (settings.WindowHeight is < 480 or > 20000) settings.WindowHeight = null;
         if (settings.WindowX is < -100000 or > 100000) settings.WindowX = null;
         if (settings.WindowY is < -100000 or > 100000) settings.WindowY = null;
+
+        // Accent colour: a custom value must be a valid #RRGGBB (or #AARRGGBB) hex colour.
+        settings.AccentColor = (settings.AccentColor ?? "").Trim();
+        if (!settings.UseSystemAccentColor && !IsValidHexColor(settings.AccentColor))
+        {
+            settings.UseSystemAccentColor = true;
+            settings.AccentColor = "";
+        }
+    }
+
+    private static bool IsValidHexColor(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return false;
+        if (value.StartsWith("#", StringComparison.Ordinal))
+            value = value[1..];
+        if (value.Length != 6 && value.Length != 8)
+            return false;
+        foreach (var c in value)
+        {
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')))
+                return false;
+        }
+        return true;
     }
 
     private static List<QuickLink> SanitizeQuickLinks(List<QuickLink>? links)

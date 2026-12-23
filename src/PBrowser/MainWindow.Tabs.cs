@@ -166,7 +166,7 @@ public sealed partial class MainWindow
             BorderThickness = new Thickness(1),
             BorderBrush = _transparentBrush,
             Background = _transparentBrush,
-            Margin = new Thickness(0, 4, 2, 4),
+            Margin = new Thickness(0, 6, 2, 2),
             VerticalAlignment = VerticalAlignment.Center,
             Tag = tab
         };
@@ -174,6 +174,7 @@ public sealed partial class MainWindow
         var grid = new Grid { ColumnSpacing = 8 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         // Icon host: default glyph, or the site favicon when the page provides one.
@@ -201,10 +202,22 @@ public sealed partial class MainWindow
         Grid.SetColumn(title, 1);
         grid.Children.Add(title);
 
+        var mute = Fluent.IconButton("\uE767", "Mute tab", (_, _) =>
+        {
+            if (tab.WebView?.CoreWebView2 is { } cwv)
+                cwv.IsMuted = !cwv.IsMuted;
+            UpdateTabStripAppearance();
+        }, 8, 20, 20, 4, null, Palette.TextSecondary);
+        mute.Margin = new Thickness(0, 0, 2, 0);
+        mute.Visibility = Visibility.Collapsed;
+        mute.Tapped += (_, e) => e.Handled = true;
+        Grid.SetColumn(mute, 2);
+        grid.Children.Add(mute);
+
         var close = Fluent.IconButton("\uE711", "Close tab", (_, _) => CloseTab(tab), 8, 20, 20, 4, null, Palette.TextSecondary);
         close.Margin = new Thickness(0, 0, 6, 0);
         close.Tapped += (_, e) => e.Handled = true;
-        Grid.SetColumn(close, 2);
+        Grid.SetColumn(close, 3);
         grid.Children.Add(close);
 
         root.Child = grid;
@@ -270,6 +283,7 @@ public sealed partial class MainWindow
         tab.FaviconImage = favicon;
         tab.TitleText = title;
         tab.CloseButton = close;
+        tab.MuteButton = mute;
 
         // The new-tab "+" button is always the last child of the strip.
         var insertIndex = Math.Max(0, _tabPanel.Children.Count - 1);
@@ -333,6 +347,16 @@ public sealed partial class MainWindow
                 // Keep the button's space reserved so titles do not shift on hover.
                 tab.CloseButton.Opacity = highlighted ? 1 : 0;
                 tab.CloseButton.IsHitTestVisible = highlighted;
+            }
+            if (tab.MuteButton is not null)
+            {
+                var playing = tab.Media?.IsPlaying == true;
+                tab.MuteButton.Visibility = playing ? Visibility.Visible : Visibility.Collapsed;
+                var muted = tab.WebView?.CoreWebView2?.IsMuted == true;
+                if (tab.MuteButton.Content is FontIcon muteIcon)
+                    muteIcon.Glyph = muted ? "\uE74F" : "\uE767";
+                tab.MuteButton.Opacity = playing ? (highlighted ? 1 : 0.85) : 0;
+                tab.MuteButton.IsHitTestVisible = playing;
             }
         }
     }
@@ -854,10 +878,62 @@ public sealed partial class MainWindow
             button.DragOver += (sender, e) =>
             {
                 e.AcceptedOperation = DataPackageOperation.Move | DataPackageOperation.Copy;
+                e.Handled = true;
             };
             button.Drop += async (sender, e) =>
             {
+                e.Handled = true;
                 await HandleBookmarkDropAsync(e, bookmark.Id);
+            };
+
+            // WinUI 3 cannot start a drag on a Button through CanDrag alone, so
+            // start it manually once the pointer moves past a small threshold.
+            var dragAnchor = new Windows.Foundation.Point();
+            var dragStarted = false;
+            PointerEventHandler? movedHandler = null;
+            PointerEventHandler? releasedHandler = null;
+            movedHandler = (_, e) =>
+            {
+                if (dragStarted)
+                    return;
+                var current = e.GetCurrentPoint(button);
+                if (Math.Abs(current.Position.X - dragAnchor.X) < 4 &&
+                    Math.Abs(current.Position.Y - dragAnchor.Y) < 4)
+                    return;
+                dragStarted = true;
+                if (movedHandler is not null)
+                    button.PointerMoved -= movedHandler;
+                if (releasedHandler is not null)
+                    button.PointerReleased -= releasedHandler;
+                _ = button.StartDragAsync(current);
+            };
+            releasedHandler = (_, _) =>
+            {
+                if (movedHandler is not null)
+                    button.PointerMoved -= movedHandler;
+                if (releasedHandler is not null)
+                    button.PointerReleased -= releasedHandler;
+            };
+            button.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
+            {
+                var point = e.GetCurrentPoint(button);
+                if (!point.Properties.IsLeftButtonPressed)
+                    return;
+                if ((e.KeyModifiers & VirtualKeyModifiers.Control) != 0)
+                    return;
+                dragAnchor = point.Position;
+                dragStarted = false;
+                if (movedHandler is not null)
+                    button.PointerMoved += movedHandler;
+                if (releasedHandler is not null)
+                    button.PointerReleased += releasedHandler;
+            }), true);
+            button.PointerCanceled += (_, _) =>
+            {
+                if (movedHandler is not null)
+                    button.PointerMoved -= movedHandler;
+                if (releasedHandler is not null)
+                    button.PointerReleased -= releasedHandler;
             };
 
             // Right-click menu: edit or remove the bookmark.
@@ -884,6 +960,7 @@ public sealed partial class MainWindow
 
     private async Task HandleBookmarkDropAsync(DragEventArgs e, string? targetId)
     {
+        e.Handled = true;
         try
         {
             if (e.DataView.Contains(StandardDataFormats.Text))
@@ -1061,12 +1138,63 @@ public sealed partial class MainWindow
             button.DragOver += (sender, e) =>
             {
                 e.AcceptedOperation = DataPackageOperation.Move | DataPackageOperation.Copy;
+                e.Handled = true;
             };
             button.Drop += async (sender, e) =>
             {
+                e.Handled = true;
                 await HandleBookmarkDropAsync(e, bookmark.Id);
                 RefreshBookmarksBar();
                 flyout.Hide();
+            };
+
+            // WinUI 3 cannot start a drag on a Button through CanDrag alone.
+            var overflowDragAnchor = new Windows.Foundation.Point();
+            var overflowDragStarted = false;
+            PointerEventHandler? overflowMoved = null;
+            PointerEventHandler? overflowReleased = null;
+            overflowMoved = (_, e) =>
+            {
+                if (overflowDragStarted)
+                    return;
+                var current = e.GetCurrentPoint(button);
+                if (Math.Abs(current.Position.X - overflowDragAnchor.X) < 4 &&
+                    Math.Abs(current.Position.Y - overflowDragAnchor.Y) < 4)
+                    return;
+                overflowDragStarted = true;
+                if (overflowMoved is not null)
+                    button.PointerMoved -= overflowMoved;
+                if (overflowReleased is not null)
+                    button.PointerReleased -= overflowReleased;
+                _ = button.StartDragAsync(current);
+            };
+            overflowReleased = (_, _) =>
+            {
+                if (overflowMoved is not null)
+                    button.PointerMoved -= overflowMoved;
+                if (overflowReleased is not null)
+                    button.PointerReleased -= overflowReleased;
+            };
+            button.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
+            {
+                var point = e.GetCurrentPoint(button);
+                if (!point.Properties.IsLeftButtonPressed)
+                    return;
+                if ((e.KeyModifiers & VirtualKeyModifiers.Control) != 0)
+                    return;
+                overflowDragAnchor = point.Position;
+                overflowDragStarted = false;
+                if (overflowMoved is not null)
+                    button.PointerMoved += overflowMoved;
+                if (overflowReleased is not null)
+                    button.PointerReleased += overflowReleased;
+            }), true);
+            button.PointerCanceled += (_, _) =>
+            {
+                if (overflowMoved is not null)
+                    button.PointerMoved -= overflowMoved;
+                if (overflowReleased is not null)
+                    button.PointerReleased -= overflowReleased;
             };
 
             var menu = new MenuFlyout();

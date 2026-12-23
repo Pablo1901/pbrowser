@@ -632,6 +632,12 @@ public sealed partial class MainWindow
             _securityIcon.Glyph = "\uE713";
             _securityIcon.Foreground = Palette.TextSecondary;
         }
+        else if (tab is { Kind: BrowserTabKind.NewTab } ||
+                 url.Equals(UrlHelper.NewTabUrl, StringComparison.OrdinalIgnoreCase))
+        {
+            _securityIcon.Glyph = "\uE721";
+            _securityIcon.Foreground = Palette.TextSecondary;
+        }
         else if (url.StartsWith("pbbrowser://", StringComparison.OrdinalIgnoreCase))
         {
             _securityIcon.Glyph = "\uE774";

@@ -83,6 +83,8 @@ public sealed class SettingsPage : UserControl
     private readonly ToggleSwitch _bookmarksToggle;
     private readonly ToggleSwitch _sidebarToggle;
     private readonly ComboBox _sidebarPositionCombo;
+    private readonly ComboBox _accentModeCombo;
+    private readonly TextBox _accentColorBox;
     private Button _customizeButton = null!;
 
     // Import from other browsers
@@ -142,6 +144,9 @@ public sealed class SettingsPage : UserControl
         _bookmarksToggle = Toggle(settings.ShowBookmarksBar);
         _sidebarToggle = Toggle(settings.ShowSidebar);
         _sidebarPositionCombo = Fluent.ComboBox(new[] { "Left", "Right" }, settings.SidebarPosition, 160);
+        _accentModeCombo = Fluent.ComboBox(new[] { "System", "Custom" }, settings.UseSystemAccentColor ? "System" : "Custom", 160);
+        _accentColorBox = Fluent.TextBox("#0078D4", settings.AccentColor, 14);
+        _accentColorBox.IsEnabled = !settings.UseSystemAccentColor;
 
         var groupName = "pb-settings-" + Guid.NewGuid().ToString("N");
         _startupNewTabRadio = new RadioButton { GroupName = groupName, Content = StartupContent("Open the New Tab page", "Start with the search box, quick links, and recent history.") };
@@ -214,6 +219,9 @@ public sealed class SettingsPage : UserControl
             _autoUpdateAppToggle.IsOn = settings.AutoUpdateApp;
 
             _themeCombo.SelectedItem = settings.Theme;
+            _accentModeCombo.SelectedItem = settings.UseSystemAccentColor ? "System" : "Custom";
+            _accentColorBox.Text = settings.AccentColor;
+            _accentColorBox.IsEnabled = !settings.UseSystemAccentColor;
             _materialToggle.IsOn = settings.UseMica;
             _pageFrameToggle.IsOn = settings.ShowPageFrame;
             _bookmarksToggle.IsOn = settings.ShowBookmarksBar;
@@ -1000,6 +1008,9 @@ public sealed class SettingsPage : UserControl
             Row("Theme", "Choose light, dark, or follow the Windows setting.", _themeCombo),
             Row("Mica backdrop", "Use the Windows 11 Mica material behind tabs, the new tab page, and settings. PBrowser falls back to Acrylic or a solid color when Mica is unavailable.", _materialToggle, _backdropText),
             Row("Rounded page frame", "Give the web page rounded corners and a thin frame around it, with a small gap from the window edge. Turn off to let the page fill the window. Full screen always fills the window.", _pageFrameToggle)));
+        panel.Children.Add(Group("Accent colour",
+            Row("Accent colour", "Use the Windows accent colour or choose your own.", _accentModeCombo),
+            Row("Custom colour", "Hex colour such as #0078D4. Used when Accent colour is set to Custom.", _accentColorBox)));
         panel.Children.Add(Group("Browser controls",
             Row("Bookmarks bar", "Show your bookmarks in a bar under the address bar.", _bookmarksToggle),
             Row("Show sidebar", "Show the sidebar with pinned apps and hub buttons next to the page.", _sidebarToggle),
@@ -1255,6 +1266,24 @@ public sealed class SettingsPage : UserControl
             if (_loading) return;
             var value = _disableHardwareAccelerationToggle.IsOn;
             await SaveAsync(settings => settings.DisableHardwareAcceleration = value);
+        };
+        _accentModeCombo.SelectionChanged += async (_, _) =>
+        {
+            if (_loading || _accentModeCombo.SelectedItem is not string mode) return;
+            var useSystem = mode == "System";
+            await SaveAsync(settings =>
+            {
+                settings.UseSystemAccentColor = useSystem;
+                if (useSystem)
+                    settings.AccentColor = "";
+            });
+            _accentColorBox.IsEnabled = !useSystem;
+        };
+        _accentColorBox.LostFocus += async (_, _) =>
+        {
+            if (_loading) return;
+            var hex = _accentColorBox.Text.Trim();
+            await SaveAsync(settings => settings.AccentColor = hex);
         };
     }
 

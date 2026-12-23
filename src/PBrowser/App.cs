@@ -48,7 +48,7 @@ public sealed class App : Application, IXamlMetadataProvider
             // Application.Resources is not ready in the Application constructor.
             // Add the WinUI control resources here, before the first window is built.
             Resources.MergedDictionaries.Add(new XamlControlsResources());
-            Palette.RefreshAccent();
+            Palette.ApplyAccentSetting(Services.Settings.Current.UseSystemAccentColor, Services.Settings.Current.AccentColor);
             if (IsUninstallRequested())
             {
                 var uninstallWindow = new UninstallWindow();

@@ -631,6 +631,7 @@ public sealed partial class MainWindow : Window
     {
         var settings = _services.Settings.Current;
         ApplyThemeSetting();
+        Palette.ApplyAccentSetting(_services.Settings.Current.UseSystemAccentColor, _services.Settings.Current.AccentColor);
         ApplyBackdrop();
 
         // Rebuilding the toolbar and the sidebar is only needed when one of
@@ -944,8 +945,9 @@ public sealed partial class MainWindow : Window
             Height = 32,
             VerticalAlignment = VerticalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 4, 0)
+                        Margin = new Thickness(4, 0, 4, 0)
         };
+
         Fluent.CenterTextBoxText(_addressBar);
         Grid.SetColumn(_addressBar, 1);
         addressGrid.Children.Add(_addressBar);
@@ -990,6 +992,13 @@ public sealed partial class MainWindow : Window
         bar.Children.Add(_loadingBar);
 
         RebuildToolbarItems();
+
+        var toolbarFlyout = new MenuFlyout();
+        var reopenClosedTabItem = new MenuFlyoutItem { Text = "Reopen closed tab" };
+        reopenClosedTabItem.Click += (_, _) => ReopenClosedTab();
+        toolbarFlyout.Items.Add(reopenClosedTabItem);
+        _toolbar.ContextFlyout = toolbarFlyout;
+
         return bar;
     }
 
@@ -1010,8 +1019,15 @@ public sealed partial class MainWindow : Window
         };
         _bookmarksItems.AllowDrop = true;
         _bookmarksItems.DragOver += (s, e) =>
+        {
             e.AcceptedOperation = DataPackageOperation.Move | DataPackageOperation.Copy;
-        _bookmarksItems.Drop += async (s, e) => await HandleBookmarkDropAsync(e, null);
+            e.Handled = true;
+        };
+        _bookmarksItems.Drop += async (s, e) =>
+        {
+            e.Handled = true;
+            await HandleBookmarkDropAsync(e, null);
+        };
         _bookmarksScroll = new ScrollViewer
         {
             HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,

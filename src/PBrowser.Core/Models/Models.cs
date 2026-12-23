@@ -228,6 +228,10 @@ public sealed class BrowserSettings
     public const int MaxStartupUrlLength = 2048;
 
     public string Theme { get; set; } = DefaultTheme;
+    // Accent color: when UseSystemAccentColor is true, PBrowser follows the
+    // Windows accent colour. Otherwise AccentColor holds a custom hex colour.
+    public bool UseSystemAccentColor { get; set; } = true;
+    public string AccentColor { get; set; } = "";
     public string SearchEngine { get; set; } = DefaultSearchEngine;
     public bool UseMica { get; set; } = true;
     // Rounded page corners with a thin frame and a small gap from the window edge.

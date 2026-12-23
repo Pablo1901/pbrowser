@@ -270,7 +270,7 @@ public sealed class NewTabView : UserControl
         newsHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         newsHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         newsHeader.Children.Add(Fluent.Strong("Top stories", 14));
-        var newsHint = Fluent.Caption("Google News");
+        var newsHint = Fluent.Caption("BBC News");
         newsHint.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(newsHint, 1);
         newsHeader.Children.Add(newsHint);
