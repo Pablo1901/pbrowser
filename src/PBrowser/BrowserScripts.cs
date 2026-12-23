@@ -346,7 +346,6 @@ public static class BrowserScripts
     /// </summary>
     public const string MediaSessionScript = """
         (() => {
-          if (window.top !== window) return;
           if (!window.chrome || !window.chrome.webview) return;
 
           const handlers = {};

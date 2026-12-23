@@ -351,13 +351,12 @@ public sealed partial class MainWindow
             if (tab.MuteButton is not null)
             {
                 var playing = tab.Media?.IsPlaying == true;
-                var show = tab.IsWeb;
-                tab.MuteButton.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+                tab.MuteButton.Visibility = playing ? Visibility.Visible : Visibility.Collapsed;
                 var muted = tab.WebView?.CoreWebView2?.IsMuted == true;
                 if (tab.MuteButton.Content is FontIcon muteIcon)
                     muteIcon.Glyph = muted ? "\uE74F" : "\uE767";
-                tab.MuteButton.Opacity = show ? (playing ? (highlighted ? 1 : 0.9) : (highlighted ? 0.75 : 0.55)) : 0;
-                tab.MuteButton.IsHitTestVisible = show;
+                tab.MuteButton.Opacity = playing ? (highlighted ? 1 : 0.85) : 0;
+                tab.MuteButton.IsHitTestVisible = playing;
             }
         }
     }

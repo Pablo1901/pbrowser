@@ -646,6 +646,11 @@ public sealed partial class MainWindow
         {
             if (tab.Media is null)
                 return;
+            // A top-level frame with no media element reports null. Ignore such
+            // reports briefly so an iframe that is actually playing audio is not
+            // wiped out.
+            if (Environment.TickCount64 - tab.MediaUpdatedAt < 5000)
+                return;
             tab.Media = null;
         }
         else
