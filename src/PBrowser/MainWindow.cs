@@ -1093,6 +1093,7 @@ public sealed partial class MainWindow : Window
         };
         _bookmarksScroll = new ScrollViewer
         {
+            AllowDrop = true,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
             HorizontalScrollMode = ScrollMode.Disabled,
@@ -1136,6 +1137,31 @@ public sealed partial class MainWindow : Window
             BorderThickness = new Thickness(0),
             Child = grid,
             Visibility = Visibility.Collapsed
+        };
+        border.AllowDrop = true;
+        border.DragOver += (_, e) =>
+        {
+            e.AcceptedOperation = DataPackageOperation.Copy | DataPackageOperation.Move;
+            e.DragUIOverride.IsGlyphVisible = false;
+            e.DragUIOverride.Caption = "Add";
+            e.Handled = true;
+        };
+        border.Drop += async (_, e) =>
+        {
+            e.Handled = true;
+            await HandleBookmarkDropAsync(e, null);
+        };
+        _bookmarksScroll.DragOver += (_, e) =>
+        {
+            e.AcceptedOperation = DataPackageOperation.Copy | DataPackageOperation.Move;
+            e.DragUIOverride.IsGlyphVisible = false;
+            e.DragUIOverride.Caption = "Add";
+            e.Handled = true;
+        };
+        _bookmarksScroll.Drop += async (_, e) =>
+        {
+            e.Handled = true;
+            await HandleBookmarkDropAsync(e, null);
         };
         border.SizeChanged += (_, _) => UpdateBookmarkOverflow();
         _bookmarksBar = border;
