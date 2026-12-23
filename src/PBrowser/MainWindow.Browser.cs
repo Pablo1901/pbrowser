@@ -181,8 +181,6 @@ public sealed partial class MainWindow
         }
 
         await core.AddScriptToExecuteOnDocumentCreatedAsync(BrowserScripts.ShortcutScript);
-        await core.AddScriptToExecuteOnDocumentCreatedAsync(BrowserScripts.PasswordCaptureScript);
-        await core.AddScriptToExecuteOnDocumentCreatedAsync(BrowserScripts.PasswordAutofillScript);
         await core.AddScriptToExecuteOnDocumentCreatedAsync(BrowserScripts.StoreInstallScript);
         await core.AddScriptToExecuteOnDocumentCreatedAsync(BrowserScripts.MediaSessionScript);
     }

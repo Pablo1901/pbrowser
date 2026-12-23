@@ -349,7 +349,6 @@ public sealed partial class MainWindow
         AddMenuItem(_mainMenu, "History", "\uE81C", () => OpenHub(HubSection.History), "Ctrl+H");
         AddMenuItem(_mainMenu, "Downloads", "\uE896", () => OpenHub(HubSection.Downloads), "Ctrl+J");
         AddMenuItem(_mainMenu, "Bookmarks", "\uE734", () => OpenHub(HubSection.Bookmarks), "Ctrl+Shift+O");
-        AddMenuItem(_mainMenu, "Passwords", "\uE8D7", () => OpenHub(HubSection.Passwords));
         AddMenuItem(_mainMenu, "Extensions", "\uEA86", () => OpenHub(HubSection.Extensions));
         AddMenuItem(_mainMenu, "Import from another browser", "\uE8B5", () => OpenSettingsTab(SettingsSection.Import));
         _mainMenu.Items.Add(new MenuFlyoutSeparator());

@@ -16,7 +16,6 @@ public sealed class HubView : UserControl
         [HubSection.Bookmarks] = ("Bookmarks", "Sites you saved for later.", "\uE734"),
         [HubSection.History] = ("History", "Pages you visited on this device.", "\uE81C"),
         [HubSection.Downloads] = ("Downloads", "Files downloaded through PBrowser.", "\uE896"),
-        [HubSection.Passwords] = ("Passwords", "Saved logins are encrypted on this device with AES-256-GCM.", "\uE8D7"),
         [HubSection.Extensions] = ("Extensions", "Install extensions from the Chrome Web Store, Microsoft Edge Add-ons, or a local folder.", "\uEA86")
     };
 
@@ -109,15 +108,12 @@ public sealed class HubView : UserControl
             case BookmarksPage bookmarks: bookmarks.Refresh(); break;
             case HistoryPage history: history.Refresh(); break;
             case DownloadsPage downloads: downloads.Refresh(); break;
-            case PasswordsPage passwords: passwords.Refresh(); break;
             case ExtensionsPage extensions: extensions.Refresh(); break;
         }
     }
 
     public void NotifyVaultChanged()
     {
-        if (_pages.TryGetValue(HubSection.Passwords, out var page) && page is PasswordsPage passwords)
-            passwords.Refresh();
     }
 
     public void UpdateDownload(Core.Models.DownloadRecord record)
@@ -140,9 +136,6 @@ public sealed class HubView : UserControl
                     break;
                 case HubSection.Downloads:
                     page = new DownloadsPage(_context);
-                    break;
-                case HubSection.Passwords:
-                    page = new PasswordsPage(_context);
                     break;
                 case HubSection.Extensions:
                 default:
