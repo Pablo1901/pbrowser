@@ -87,6 +87,7 @@ public sealed class SettingsPage : UserControl
     private readonly TextBox _accentColorBox;
     private readonly ColorPicker _colorPicker;
     private readonly StackPanel _presetColorsPanel;
+    private readonly StackPanel _customColourPanel;
     private Button _customizeButton = null!;
 
     // Import from other browsers
@@ -259,6 +260,7 @@ public sealed class SettingsPage : UserControl
             _accentColorBox.IsEnabled = !settings.UseSystemAccentColor;
             _colorPicker.Color = ParseHexColor(settings.AccentColor);
             _colorPicker.IsEnabled = !settings.UseSystemAccentColor;
+            _customColourPanel.Visibility = settings.UseSystemAccentColor ? Visibility.Collapsed : Visibility.Visible;
             _materialToggle.IsOn = settings.UseMica;
             _pageFrameToggle.IsOn = settings.ShowPageFrame;
             _bookmarksToggle.IsOn = settings.ShowBookmarksBar;
@@ -1048,11 +1050,11 @@ public sealed class SettingsPage : UserControl
         panel.Children.Add(Group("Accent colour",
             Row("Accent colour", "Use the Windows accent colour or choose your own.", _accentModeCombo),
             Row("Custom colour", "Hex colour such as #0078D4. Used when Accent colour is set to Custom.", _accentColorBox)));
-        var customColourPanel = new StackPanel { Spacing = 10, Padding = new Thickness(16, 12, 16, 12) };
-        customColourPanel.Children.Add(Fluent.Caption("Pick a colour or choose a preset. Used when Accent colour is set to Custom."));
-        customColourPanel.Children.Add(_colorPicker);
-        customColourPanel.Children.Add(_presetColorsPanel);
-        panel.Children.Add(Group("Colour picker", customColourPanel));
+        _customColourPanel = new StackPanel { Spacing = 10, Padding = new Thickness(16, 12, 16, 12) };
+        _customColourPanel.Children.Add(Fluent.Caption("Pick a colour or choose a preset. Used when Accent colour is set to Custom."));
+        _customColourPanel.Children.Add(_colorPicker);
+        _customColourPanel.Children.Add(_presetColorsPanel);
+        panel.Children.Add(Group("Colour picker", _customColourPanel));
         panel.Children.Add(Group("Browser controls",
             Row("Bookmarks bar", "Show your bookmarks in a bar under the address bar.", _bookmarksToggle),
             Row("Show sidebar", "Show the sidebar with pinned apps and hub buttons next to the page.", _sidebarToggle),
@@ -1336,16 +1338,23 @@ public sealed class SettingsPage : UserControl
                 settings.UseSystemAccentColor = useSystem;
                 if (useSystem)
                     settings.AccentColor = "";
+                else if (string.IsNullOrWhiteSpace(settings.AccentColor))
+                    settings.AccentColor = "#0078D4";
             });
+            Palette.ApplyAccentSetting(useSystem, useSystem ? null : _accentColorBox.Text);
             _accentColorBox.IsEnabled = !useSystem;
             _colorPicker.IsEnabled = !useSystem;
             _presetColorsPanel.Opacity = useSystem ? 0.4 : 1.0;
+            _customColourPanel.Visibility = useSystem ? Visibility.Collapsed : Visibility.Visible;
+            if (!useSystem && string.IsNullOrWhiteSpace(_accentColorBox.Text))
+                _accentColorBox.Text = "#0078D4";
         };
         _accentColorBox.LostFocus += async (_, _) =>
         {
             if (_loading) return;
             var hex = _accentColorBox.Text.Trim();
             await SaveAsync(settings => settings.AccentColor = hex);
+            Palette.ApplyAccentSetting(_context.Services.Settings.Current.UseSystemAccentColor, _context.Services.Settings.Current.AccentColor);
         };
         _colorPicker.ColorChanged += async (_, _) =>
         {
@@ -1353,6 +1362,7 @@ public sealed class SettingsPage : UserControl
             var hex = $"#{_colorPicker.Color.R:X2}{_colorPicker.Color.G:X2}{_colorPicker.Color.B:X2}";
             _accentColorBox.Text = hex;
             await SaveAsync(settings => settings.AccentColor = hex);
+            Palette.ApplyAccentSetting(_context.Services.Settings.Current.UseSystemAccentColor, _context.Services.Settings.Current.AccentColor);
         };
     }
 

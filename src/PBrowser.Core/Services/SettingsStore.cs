@@ -209,8 +209,7 @@ public sealed class SettingsStore
         settings.AccentColor = (settings.AccentColor ?? "").Trim();
         if (!settings.UseSystemAccentColor && !IsValidHexColor(settings.AccentColor))
         {
-            settings.UseSystemAccentColor = true;
-            settings.AccentColor = "";
+            settings.AccentColor = "#0078D4";
         }
     }
 
