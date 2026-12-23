@@ -625,6 +625,7 @@ public static class BrowserScripts
           document.addEventListener('focusin', (e) => {
             const t = e && e.target;
             if (!t || t.tagName !== 'INPUT') return;
+            if (dropdown && dropdown.contains(t)) return;
             const type = (t.type || '').toLowerCase();
             if (type !== 'password' && type !== 'text' && type !== 'email' && type !== 'tel') return;
             if (!document.querySelector('input[type="password"]')) return;
