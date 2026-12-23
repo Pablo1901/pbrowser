@@ -310,7 +310,18 @@ public static class BrowserScripts
               };
 
               const passwords = Array.from(document.querySelectorAll('input[type="password"]')).filter(isVisible);
-              if (passwords.length === 0) return false;
+              if (passwords.length === 0) {
+                // Pages such as Google's sign-in split the email and password
+                // steps. Fill the identifier field when there is no password box.
+                const identifier = Array.from(document.querySelectorAll('input')).filter(isVisible).find(i => {
+                  const type = (i.type || '').toLowerCase();
+                  if (!['email', 'text', 'tel', ''].includes(type)) return false;
+                  const hint = ((i.name || '') + ' ' + (i.id || '') + ' ' + (i.autocomplete || '')).toLowerCase();
+                  return /user|email|login|account|phone|identifier/.test(hint);
+                });
+                if (identifier && cred.username) { setValue(identifier, cred.username); identifier.focus(); return true; }
+                return false;
+              }
               const pw = passwords[passwords.length - 1];
               const scope = pw.form || document;
               const inputs = Array.from(scope.querySelectorAll('input')).filter(isVisible);
@@ -547,21 +558,21 @@ public static class BrowserScripts
             if (!items || !items.length || !activeInput) return;
             const rect = activeInput.getBoundingClientRect();
             dropdown = document.createElement('div');
-            dropdown.style.cssText = 'position:fixed;z-index:2147483647;left:' + rect.left + 'px;top:' + (rect.bottom + 4) + 'px;min-width:220px;max-width:320px;background:#fff;border:1px solid #ccc;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:4px;font-family:system-ui,sans-serif;font-size:13px;color:#111;';
+            dropdown.style.cssText = 'position:fixed;z-index:2147483647;left:' + rect.left + 'px;top:' + (rect.bottom + 4) + 'px;min-width:220px;max-width:320px;background:Canvas;color:CanvasText;border:1px solid GrayText;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:4px;font-family:system-ui,sans-serif;font-size:13px;';
             items.forEach((item) => {
               const btn = document.createElement('button');
               btn.type = 'button';
               btn.textContent = item.username ? (item.title + ' — ' + item.username) : item.title;
-              btn.style.cssText = 'display:block;width:100%;text-align:left;border:0;background:transparent;padding:8px 10px;border-radius:6px;cursor:pointer;';
-              btn.onmouseenter = () => { btn.style.background = '#eef3fb'; };
-              btn.onmouseleave = () => { btn.style.background = 'transparent'; };
+              btn.style.cssText = 'display:block;width:100%;text-align:left;border:0;background:transparent;padding:8px 10px;border-radius:6px;cursor:pointer;color:CanvasText;';
+              btn.onmouseenter = () => { btn.style.background = 'Highlight'; btn.style.color = 'HighlightText'; };
+              btn.onmouseleave = () => { btn.style.background = 'transparent'; btn.style.color = 'CanvasText'; };
               btn.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); if (item.username === '__unlock__') { try { window.chrome.webview.postMessage({ source: 'pbbrowser', type: 'open-passwords', payload: {} }); } catch (e) {} hideDropdown(); return; } fillFrom(item.username || ''); hideDropdown(); };
               dropdown.appendChild(btn);
             });
             const manage = document.createElement('button');
             manage.type = 'button';
             manage.textContent = 'Manage passwords';
-            manage.style.cssText = 'display:block;width:100%;text-align:left;border:0;background:transparent;padding:8px 10px;border-radius:6px;cursor:pointer;color:#005a9e;';
+            manage.style.cssText = 'display:block;width:100%;text-align:left;border:0;background:transparent;padding:8px 10px;border-radius:6px;cursor:pointer;color:CanvasText;';
             manage.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); try { window.chrome.webview.postMessage({ source: 'pbbrowser', type: 'open-passwords', payload: {} }); } catch (e) {} hideDropdown(); };
             dropdown.appendChild(manage);
             document.body.appendChild(dropdown);
