@@ -682,11 +682,16 @@ public sealed partial class MainWindow
     {
         try
         {
-            if (!_tabs.Contains(tab) || tab.Kind != BrowserTabKind.Web || !_services.Vault.IsUnlocked)
+            if (!_tabs.Contains(tab) || tab.Kind != BrowserTabKind.Web)
                 return;
             var core = tab.WebView?.CoreWebView2;
             if (core is null)
                 return;
+            if (!_services.Vault.IsUnlocked)
+            {
+                core.PostWebMessageAsJson(System.Text.Json.JsonSerializer.Serialize(new { source = "pbbrowser", type = "password-locked" }));
+                return;
+            }
             var matches = _services.Vault.FindForUrl(tab.Url).Take(8).ToList();
             if (matches.Count == 0)
                 return;

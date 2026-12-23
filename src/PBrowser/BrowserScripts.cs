@@ -555,7 +555,7 @@ public static class BrowserScripts
               btn.style.cssText = 'display:block;width:100%;text-align:left;border:0;background:transparent;padding:8px 10px;border-radius:6px;cursor:pointer;';
               btn.onmouseenter = () => { btn.style.background = '#eef3fb'; };
               btn.onmouseleave = () => { btn.style.background = 'transparent'; };
-              btn.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); fillFrom(item.username || ''); hideDropdown(); };
+              btn.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); if (item.username === '__unlock__') { try { window.chrome.webview.postMessage({ source: 'pbbrowser', type: 'open-passwords', payload: {} }); } catch (e) {} hideDropdown(); return; } fillFrom(item.username || ''); hideDropdown(); };
               dropdown.appendChild(btn);
             });
             const manage = document.createElement('button');
@@ -572,6 +572,9 @@ public static class BrowserScripts
               const msg = e && e.data;
               if (!msg || msg.source !== 'pbbrowser') return;
               if (msg.type === 'password-list') showDropdown(msg.payload);
+              if (msg.type === 'password-locked') {
+                showDropdown([{ title: 'Unlock password manager', username: '__unlock__' }]);
+              }
             });
           } catch (e) {}
 
