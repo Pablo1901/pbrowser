@@ -139,8 +139,7 @@ public sealed partial class MainWindow
             _toolbarItemsPanel.Children.Add(button);
         }
 
-        foreach (var extensionId in _services.Settings.Current.PinnedToolbarExtensions)
-            _toolbarItemsPanel.Children.Add(CreateExtensionToolbarButton(extensionId));
+        _toolbarItemsPanel.Children.Add(CreateExtensionsToolbarButton());
     }
 
     private void RebuildSidebar()
@@ -206,13 +205,9 @@ public sealed partial class MainWindow
             }
         }
 
-        if (settings.PinnedSidebarExtensions.Count > 0)
-        {
-            if (settings.SidebarItems.Count > 0 || settings.PinnedApps.Count > 0)
-                items.Children.Add(new Border { Height = 1, Width = 24, Background = Palette.Divider, Margin = new Thickness(0, 4, 0, 4) });
-            foreach (var extensionId in settings.PinnedSidebarExtensions)
-                items.Children.Add(CreateExtensionRailButton(extensionId));
-        }
+        if (settings.SidebarItems.Count > 0 || settings.PinnedApps.Count > 0)
+            items.Children.Add(new Border { Height = 1, Width = 24, Background = Palette.Divider, Margin = new Thickness(0, 4, 0, 4) });
+        items.Children.Add(CreateExtensionsRailButton());
 
         // The rail itself scrolls when many pinned apps or buttons are shown.
         var scroll = new ScrollViewer
@@ -291,6 +286,62 @@ public sealed partial class MainWindow
     {
         var name = GetExtensionDisplayName(extensionId);
         return Fluent.ToolbarButton("\uEA86", $"{name} (extension)", (_, _) => OpenExtensionAction(extensionId));
+    }
+
+    private Button CreateExtensionsToolbarButton()
+    {
+        var button = Fluent.ToolbarButton("\uEA86", "Extensions", (_, _) => { }, 16, 36, 34);
+        var flyout = new MenuFlyout();
+        button.Click += (_, _) => ShowExtensionsMenu(flyout, button);
+        return button;
+    }
+
+    private Button CreateExtensionsRailButton()
+    {
+        var tile = Fluent.Tile("Extensions", null, 28);
+        var button = new Button
+        {
+            Content = tile,
+            Width = 40,
+            Height = 40,
+            MinWidth = 0,
+            MinHeight = 0,
+            Padding = new Thickness(0),
+            Background = _transparentBrush,
+            BorderThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(8),
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        ToolTipService.SetToolTip(button, "Extensions");
+        var flyout = new MenuFlyout();
+        button.Click += (_, _) => ShowExtensionsMenu(flyout, button);
+        return button;
+    }
+
+    private void ShowExtensionsMenu(MenuFlyout flyout, FrameworkElement placement)
+    {
+        flyout.Items.Clear();
+        if (_knownExtensions.Count == 0)
+        {
+            flyout.Items.Add(new MenuFlyoutItem { Text = "No extensions installed", IsEnabled = false });
+        }
+        else
+        {
+            foreach (var extension in _knownExtensions)
+            {
+                var item = new MenuFlyoutItem { Text = extension.Name, Icon = Fluent.Icon("\uEA86", 14, Palette.TextPrimary) };
+                var id = extension.Id;
+                item.Click += (_, _) => OpenExtensionAction(id);
+                flyout.Items.Add(item);
+            }
+        }
+        flyout.Items.Add(new MenuFlyoutSeparator());
+        var manage = new MenuFlyoutItem { Text = "Manage extensions", Icon = Fluent.Icon("\uE713", 14, Palette.TextPrimary) };
+        manage.Click += (_, _) => OpenHub(HubSection.Extensions);
+        flyout.Items.Add(manage);
+        flyout.ShowAt(placement);
     }
 
     private Button CreateExtensionRailButton(string extensionId)
