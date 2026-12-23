@@ -31,7 +31,9 @@ public sealed class GitHubUpdater
 {
     private const string Owner = "Pablo1901";
     private const string Repo = "pbrowser";
-    private const string LatestReleaseUrl = "https://api.github.com/repos/Pablo1901/pbrowser/releases/latest";
+    // List endpoint (not /releases/latest) so prerelease builds published from
+    // main are included; /releases/latest only returns non-prerelease releases.
+    private const string LatestReleaseUrl = "https://api.github.com/repos/Pablo1901/pbrowser/releases?per_page=5";
     private const string UpdaterFolderName = "updater";
 
     private static readonly TimeSpan AutoCheckInterval = TimeSpan.FromHours(24);
@@ -225,16 +227,35 @@ public sealed class GitHubUpdater
             await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
             using var document = await JsonDocument.ParseAsync(stream, cancellationToken: timeout.Token).ConfigureAwait(false);
             var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
+
+            // The list endpoint returns an array of releases; pick the newest one.
+            JsonElement releaseEl;
+            if (root.ValueKind == JsonValueKind.Array)
+            {
+                if (root.GetArrayLength() == 0)
+                    return null;
+                releaseEl = root[0];
+            }
+            else if (root.ValueKind == JsonValueKind.Object)
+            {
+                releaseEl = root;
+            }
+            else
+            {
+                return null;
+            }
+
+            var tagName = releaseEl.TryGetProperty("tag_name", out var tagEl) ? tagEl.GetString() : null;
+            if (string.IsNullOrWhiteSpace(tagName))
                 return null;
 
-            var tagName = root.TryGetProperty("tag_name", out var tagEl) ? tagEl.GetString() : null;
-            if (string.IsNullOrWhiteSpace(tagName))
+            // Skip drafts.
+            if (releaseEl.TryGetProperty("draft", out var draftEl) && draftEl.ValueKind == JsonValueKind.True)
                 return null;
 
             var info = new ReleaseInfo { TagName = tagName.Trim() };
 
-            if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
+            if (releaseEl.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
             {
                 foreach (var asset in assets.EnumerateArray())
                 {
