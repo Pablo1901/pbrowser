@@ -997,7 +997,7 @@ public sealed partial class MainWindow : Window
         var reopenClosedTabItem = new MenuFlyoutItem { Text = "Reopen closed tab" };
         reopenClosedTabItem.Click += (_, _) => ReopenClosedTab();
         toolbarFlyout.Items.Add(reopenClosedTabItem);
-        _toolbar.ContextFlyout = toolbarFlyout;
+        bar.ContextFlyout = toolbarFlyout;
 
         return bar;
     }
