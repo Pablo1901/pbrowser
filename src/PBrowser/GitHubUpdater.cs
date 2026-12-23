@@ -228,13 +228,30 @@ public sealed class GitHubUpdater
             using var document = await JsonDocument.ParseAsync(stream, cancellationToken: timeout.Token).ConfigureAwait(false);
             var root = document.RootElement;
 
-            // The list endpoint returns an array of releases; pick the newest one.
+            // The list endpoint does not guarantee newest-first ordering, so pick
+            // the release with the highest version instead of trusting root[0].
             JsonElement releaseEl;
             if (root.ValueKind == JsonValueKind.Array)
             {
-                if (root.GetArrayLength() == 0)
+                JsonElement? best = null;
+                Version? bestVersion = null;
+                foreach (var candidate in root.EnumerateArray())
+                {
+                    if (candidate.TryGetProperty("draft", out var draftEl) && draftEl.ValueKind == JsonValueKind.True)
+                        continue;
+                    var candidateTag = candidate.TryGetProperty("tag_name", out var tagEl) ? tagEl.GetString() : null;
+                    if (string.IsNullOrWhiteSpace(candidateTag))
+                        continue;
+                    var candidateVersion = ParseVersionFromTag(candidateTag!);
+                    if (bestVersion is null || candidateVersion > bestVersion)
+                    {
+                        bestVersion = candidateVersion;
+                        best = candidate;
+                    }
+                }
+                if (best is null)
                     return null;
-                releaseEl = root[0];
+                releaseEl = best.Value;
             }
             else if (root.ValueKind == JsonValueKind.Object)
             {
@@ -245,12 +262,8 @@ public sealed class GitHubUpdater
                 return null;
             }
 
-            var tagName = releaseEl.TryGetProperty("tag_name", out var tagEl) ? tagEl.GetString() : null;
+            var tagName = releaseEl.TryGetProperty("tag_name", out var tagEl2) ? tagEl2.GetString() : null;
             if (string.IsNullOrWhiteSpace(tagName))
-                return null;
-
-            // Skip drafts.
-            if (releaseEl.TryGetProperty("draft", out var draftEl) && draftEl.ValueKind == JsonValueKind.True)
                 return null;
 
             var info = new ReleaseInfo { TagName = tagName.Trim() };
