@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.UI.Xaml.Media;
 using Windows.UI;
 using Windows.UI.ViewManagement;
@@ -66,6 +67,38 @@ public static class Palette
         {
             // Keep the default accent when the system colour cannot be read.
         }
+        ApplyColors();
+        Changed?.Invoke();
+    }
+
+    /// <summary>Applies either the Windows accent colour or a custom hex colour.</summary>
+    public static void ApplyAccentSetting(bool useSystem, string? hex)
+    {
+        if (useSystem || string.IsNullOrWhiteSpace(hex))
+        {
+            RefreshAccent();
+            return;
+        }
+        var value = hex!.Trim();
+        if (value.StartsWith("#", StringComparison.Ordinal))
+            value = value[1..];
+        if (value.Length == 6)
+            value = "FF" + value;
+        if (value.Length != 8)
+        {
+            RefreshAccent();
+            return;
+        }
+        if (!uint.TryParse(value, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var parsed))
+        {
+            RefreshAccent();
+            return;
+        }
+        AccentColor = Color.FromArgb(
+            (byte)((parsed >> 24) & 0xFF),
+            (byte)((parsed >> 16) & 0xFF),
+            (byte)((parsed >> 8) & 0xFF),
+            (byte)(parsed & 0xFF));
         ApplyColors();
         Changed?.Invoke();
     }

@@ -174,10 +174,10 @@ public sealed class WeatherService
 /// <summary>One headline on the new tab news card.</summary>
 public sealed record NewsItem(string Title, string Link, string Source, DateTimeOffset? PublishedAt, string? ImageUrl = null);
 
-/// <summary>Reads top news headlines from the Google News RSS feed.</summary>
+/// <summary>Reads top news headlines from the BBC News RSS feed.</summary>
 public sealed class NewsService
 {
-    public const string DefaultFeedUrl = "https://news.google.com/rss?hl=en-US&gl=US&ceid=US:en";
+    public const string DefaultFeedUrl = "https://feeds.bbci.co.uk/news/rss.xml";
 
     private readonly HttpClient _http;
 

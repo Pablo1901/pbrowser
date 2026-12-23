@@ -39,6 +39,7 @@ public sealed class BrowserTab
     public Image? FaviconImage { get; set; }
     public TextBlock? TitleText { get; set; }
     public Button? CloseButton { get; set; }
+    public Button? MuteButton { get; set; }
     public bool IsHovered { get; set; }
     public string? FaviconUri { get; set; }
 
