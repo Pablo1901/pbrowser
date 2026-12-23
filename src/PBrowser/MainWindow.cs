@@ -845,7 +845,7 @@ public sealed partial class MainWindow : Window
 
         // The "+" button sits directly after the last tab, like in the design.
         _newTabButton = Fluent.IconButton("\uE710", "New tab (Ctrl+T)", (_, _) => NewTab(), 12, 24, 24, 6);
-        _newTabButton.Margin = new Thickness(2, 0, 0, 0);
+        _newTabButton.Margin = new Thickness(2, 14, 0, 6);
         _newTabButton.VerticalAlignment = VerticalAlignment.Center;
         _tabPanel.Children.Add(_newTabButton);
 
