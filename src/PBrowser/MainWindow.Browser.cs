@@ -634,6 +634,14 @@ public sealed partial class MainWindow
             {
                 _ = HandlePasswordQueryAsync(tab);
             }
+            else if (type == "unlock-vault")
+            {
+                var password = "";
+                if (root.TryGetProperty("payload", out var unlockPayload) &&
+                    unlockPayload.TryGetProperty("password", out var passwordElement))
+                    password = passwordElement.GetString() ?? "";
+                _ = HandleUnlockVaultAsync(tab, password);
+            }
             else if (type == "password-fill")
             {
                 var username = "";
@@ -728,6 +736,31 @@ public sealed partial class MainWindow
         catch
         {
             // Ignore fill failures.
+        }
+    }
+
+    private async Task HandleUnlockVaultAsync(BrowserTab tab, string password)
+    {
+        try
+        {
+            if (!_tabs.Contains(tab) || tab.Kind != BrowserTabKind.Web)
+                return;
+            var core = tab.WebView?.CoreWebView2;
+            if (core is null)
+                return;
+            var result = await _services.Vault.UnlockAsync(password);
+            if (result == VaultUnlockResult.Success)
+            {
+                await HandlePasswordQueryAsync(tab);
+            }
+            else
+            {
+                core.PostWebMessageAsJson(System.Text.Json.JsonSerializer.Serialize(new { source = "pbbrowser", type = "unlock-failed" }));
+            }
+        }
+        catch
+        {
+            // Ignore unlock failures from the page helper.
         }
     }
 

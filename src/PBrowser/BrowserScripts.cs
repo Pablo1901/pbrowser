@@ -578,14 +578,43 @@ public static class BrowserScripts
             document.body.appendChild(dropdown);
           };
 
+          const showUnlockDropdown = () => {
+            hideDropdown();
+            if (!activeInput) return;
+            const rect = activeInput.getBoundingClientRect();
+            dropdown = document.createElement('div');
+            dropdown.style.cssText = 'position:fixed;z-index:2147483647;left:' + rect.left + 'px;top:' + (rect.bottom + 4) + 'px;min-width:240px;max-width:320px;background:Canvas;color:CanvasText;border:1px solid GrayText;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:10px;font-family:system-ui,sans-serif;font-size:13px;';
+            const title = document.createElement('div');
+            title.textContent = 'Unlock password vault';
+            title.style.cssText = 'margin-bottom:8px;font-weight:600;';
+            dropdown.appendChild(title);
+            const input = document.createElement('input');
+            input.type = 'password';
+            input.placeholder = 'Master password';
+            input.style.cssText = 'width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid GrayText;border-radius:6px;background:Canvas;color:CanvasText;margin-bottom:8px;';
+            dropdown.appendChild(input);
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.textContent = 'Unlock';
+            btn.style.cssText = 'width:100%;padding:6px 8px;border:0;border-radius:6px;background:Highlight;color:HighlightText;cursor:pointer;';
+            btn.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); try { window.chrome.webview.postMessage({ source: 'pbbrowser', type: 'unlock-vault', payload: { password: input.value } }); } catch (e) {} };
+            dropdown.appendChild(btn);
+            document.body.appendChild(dropdown);
+            input.focus();
+          };
+
           try {
             window.chrome.webview.addEventListener('message', (e) => {
               const msg = e && e.data;
               if (!msg || msg.source !== 'pbbrowser') return;
-              if (msg.type === 'password-list') showDropdown(msg.payload);
               if (msg.type === 'password-locked') {
-                showDropdown([{ title: 'Unlock password manager', username: '__unlock__' }]);
+                showUnlockDropdown();
               }
+              if (msg.type === 'unlock-failed') {
+                hideDropdown();
+                showUnlockDropdown();
+              }
+              if (msg.type === 'password-list') showDropdown(msg.payload);
             });
           } catch (e) {}
 
