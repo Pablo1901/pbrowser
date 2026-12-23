@@ -24,11 +24,13 @@ public sealed class AppServices
         Settings = new SettingsStore(Paths.SettingsFile);
         Vault = new PasswordVault(Paths.VaultFile);
         ChromiumUpdates = new ChromiumUpdateStore(Paths.ChromiumUpdateFile);
+        AppUpdates = new AppUpdateStore(Paths.AppUpdateFile);
         Sessions = new SessionStore(Paths.SessionFile);
         ExtensionFolders = new ExtensionFolderStore(Paths.ExtensionPathsFile);
         Favicons = new FaviconStore(Paths.FaviconsFolder);
         SitePermissions = new SitePermissionStore();
         Chromium = new ChromiumUpdater(Paths, ChromiumUpdates);
+        App = new GitHubUpdater(Paths, AppUpdates);
     }
 
     private ExtensionStoreInstaller? _extensionStore;
@@ -108,11 +110,13 @@ public sealed class AppServices
     public SettingsStore Settings { get; }
     public PasswordVault Vault { get; }
     public ChromiumUpdateStore ChromiumUpdates { get; }
+    public AppUpdateStore AppUpdates { get; }
     public SessionStore Sessions { get; }
     public ExtensionFolderStore ExtensionFolders { get; }
     public FaviconStore Favicons { get; }
     public SitePermissionStore SitePermissions { get; }
     public ChromiumUpdater Chromium { get; }
+    public GitHubUpdater App { get; }
 
     private WeatherService? _weather;
     private NewsService? _news;

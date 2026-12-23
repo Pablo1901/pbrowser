@@ -18,6 +18,7 @@ public sealed class AppPaths
     public string SettingsFile => Path.Combine(Root, "settings.json");
     public string VaultFile => Path.Combine(Root, "passwords.vault");
     public string ChromiumUpdateFile => Path.Combine(Root, "chromium-update.json");
+    public string AppUpdateFile => Path.Combine(Root, "app-update.json");
     public string SessionFile => Path.Combine(Root, "session.json");
     public string ExtensionsFolder => Path.Combine(Root, "Extensions");
     public string ExtensionPathsFile => Path.Combine(Root, "extension-paths.json");

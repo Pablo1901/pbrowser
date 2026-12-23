@@ -360,6 +360,7 @@ public sealed partial class MainWindow
         AddMenuItem(_mainMenu, "Flags", "\uE943", () => OpenSettingsTab(SettingsSection.Flags));
         _mainMenu.Items.Add(new MenuFlyoutSeparator());
         AddMenuItem(_mainMenu, "Check for Chromium updates", "\uE895", () => _ = CheckForChromiumUpdatesManuallyAsync());
+        AddMenuItem(_mainMenu, "Check for PBrowser updates", "\uE895", () => _ = CheckForAppUpdatesManuallyAsync());
         AddMenuItem(_mainMenu, "About PBrowser", "\uE946", () => OpenSettingsTab(SettingsSection.About));
         AddMenuItem(_mainMenu, "Exit", "\uE7E8", Close, "Alt+F4");
     }
@@ -597,6 +598,8 @@ public sealed partial class MainWindow
             GetRuntimeVersion = GetRuntimeVersionText,
             GetChromiumUpdateSummary = GetChromiumUpdateSummary,
             CheckForChromiumUpdatesAsync = CheckForChromiumUpdatesManuallyAsync,
+            GetAppUpdateSummary = GetAppUpdateSummary,
+            CheckForAppUpdatesAsync = CheckForAppUpdatesManuallyAsync,
             OpenPasswords = () => OpenHub(HubSection.Passwords),
             SwitchProfileAsync = SwitchProfileAsync,
             GetExtensionsAsync = GetExtensionsAsync,

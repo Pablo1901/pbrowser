@@ -19,6 +19,8 @@ public sealed class HubContext
     public required Func<string> GetRuntimeVersion { get; init; }
     public required Func<string> GetChromiumUpdateSummary { get; init; }
     public required Func<Task> CheckForChromiumUpdatesAsync { get; init; }
+    public required Func<string> GetAppUpdateSummary { get; init; }
+    public required Func<Task> CheckForAppUpdatesAsync { get; init; }
     public required Action OpenPasswords { get; init; }
     public required Func<string, Task> SwitchProfileAsync { get; init; }
 

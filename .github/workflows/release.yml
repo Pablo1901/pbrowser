@@ -28,6 +28,8 @@ jobs:
           $version = ""
           if ("${{ github.ref }}" -like "refs/tags/v*") {
             $version = "${{ github.ref_name }}".TrimStart('v')
+          } elseif ("${{ github.ref }}" -like "refs/heads/main") {
+            $version = "1.0.0.${{ github.run_number }}"
           }
           if ($version) {
             .\build-installer.ps1 -Version $version

@@ -234,6 +234,7 @@ public sealed class BrowserSettings
     public bool ShowPageFrame { get; set; } = true;
     public bool ShowBookmarksBar { get; set; }
     public bool AutoUpdateChromium { get; set; } = true;
+    public bool AutoUpdateApp { get; set; } = true;
     public int AutoLockMinutes { get; set; } = 15;
     public string DownloadsFolder { get; set; } = "";
 
@@ -322,6 +323,14 @@ public sealed class BrowserSettings
 
 /// <summary>Result of the last Chromium engine (WebView2 Runtime) update check.</summary>
 public sealed class ChromiumUpdateState
+{
+    public DateTimeOffset? LastCheckedAt { get; set; }
+    public string LastResult { get; set; } = "";
+    public string LastCheckedVersion { get; set; } = "";
+}
+
+/// <summary>Result of the last PBrowser (app) update check against GitHub releases.</summary>
+public sealed class AppUpdateState
 {
     public DateTimeOffset? LastCheckedAt { get; set; }
     public string LastResult { get; set; } = "";

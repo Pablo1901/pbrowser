@@ -385,6 +385,7 @@ public sealed partial class MainWindow : Window
         UpdateTitleBarColors();
         UpdateTitleBarPassthrough();
         CheckRuntime();
+        _ = RunAutomaticAppUpdateAsync(immediate: false);
         _ = RefreshPinnedExtensionInfoAsync();
     }
 

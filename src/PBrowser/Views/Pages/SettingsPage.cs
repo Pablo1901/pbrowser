@@ -73,6 +73,7 @@ public sealed class SettingsPage : UserControl
     // Performance
     private readonly ToggleSwitch _memorySaverToggle;
     private readonly ToggleSwitch _autoUpdateToggle;
+    private readonly ToggleSwitch _autoUpdateAppToggle;
 
     // Appearance
     private readonly ComboBox _themeCombo;
@@ -110,15 +111,18 @@ public sealed class SettingsPage : UserControl
     private readonly TextBlock _appVersionText;
     private readonly TextBlock _runtimeText;
     private readonly TextBlock _updateStatusText;
+    private readonly TextBlock _appUpdateStatusText;
     private readonly TextBlock _windowsText;
     private readonly TextBlock _dotnetText;
     private readonly TextBlock _architectureText;
     private readonly TextBlock _materialText;
     private readonly TextBlock _dataFolderText;
     private readonly Button _checkUpdatesButton;
+    private readonly Button _checkAppUpdatesButton;
 
     private bool _loading;
     private bool _checkingUpdates;
+    private bool _checkingAppUpdates;
 
     public SettingsPage(HubContext context)
     {
@@ -130,6 +134,7 @@ public sealed class SettingsPage : UserControl
         _historyToggle = Toggle(settings.SaveHistory);
         _memorySaverToggle = Toggle(settings.MemorySaver);
         _autoUpdateToggle = Toggle(settings.AutoUpdateChromium);
+        _autoUpdateAppToggle = Toggle(settings.AutoUpdateApp);
         _themeCombo = Fluent.ComboBox(new[] { "System", "Light", "Dark" }, settings.Theme, 160);
         _materialToggle = Toggle(settings.UseMica);
         _pageFrameToggle = Toggle(settings.ShowPageFrame);
@@ -156,12 +161,14 @@ public sealed class SettingsPage : UserControl
         _appVersionText = Fluent.Caption("");
         _runtimeText = Fluent.Caption("", wrap: true);
         _updateStatusText = Fluent.Caption("", wrap: true);
+        _appUpdateStatusText = Fluent.Caption("", wrap: true);
         _windowsText = Fluent.Caption("", wrap: true);
         _dotnetText = Fluent.Caption("", wrap: true);
         _architectureText = Fluent.Caption("");
         _materialText = Fluent.Caption("");
         _dataFolderText = Fluent.Caption("", wrap: true);
         _checkUpdatesButton = Fluent.SecondaryButton("Check for updates", async (_, _) => await CheckForUpdatesAsync(), glyph: "\uE895");
+        _checkAppUpdatesButton = Fluent.SecondaryButton("Check for updates", async (_, _) => await CheckForAppUpdatesAsync(), glyph: "\uE895");
 
         Content = Build();
         WireEvents();
@@ -204,6 +211,7 @@ public sealed class SettingsPage : UserControl
             _historyToggle.IsOn = settings.SaveHistory;
             _memorySaverToggle.IsOn = settings.MemorySaver;
             _autoUpdateToggle.IsOn = settings.AutoUpdateChromium;
+            _autoUpdateAppToggle.IsOn = settings.AutoUpdateApp;
 
             _themeCombo.SelectedItem = settings.Theme;
             _materialToggle.IsOn = settings.UseMica;
@@ -230,6 +238,7 @@ public sealed class SettingsPage : UserControl
             _appVersionText.Text = "Version " + (typeof(App).Assembly.GetName().Version?.ToString(3) ?? "1.0.0");
             _runtimeText.Text = _context.GetRuntimeVersion();
             _updateStatusText.Text = _checkingUpdates ? "Checking for updates…" : _context.GetChromiumUpdateSummary();
+            _appUpdateStatusText.Text = _checkingAppUpdates ? "Checking for updates…" : _context.GetAppUpdateSummary();
             _windowsText.Text = RuntimeInformation.OSDescription;
             _dotnetText.Text = RuntimeInformation.FrameworkDescription;
             _architectureText.Text = RuntimeInformation.ProcessArchitecture.ToString();
@@ -971,6 +980,8 @@ public sealed class SettingsPage : UserControl
             Row("Memory Saver", "Suspend tabs that are not active to use less memory. A suspended tab resumes where you left off when you open it again.", _memorySaverToggle)));
         panel.Children.Add(Group("Rendering engine",
             Row("Automatic engine updates", "Check for and install Chromium engine updates in the background. A new engine version takes effect after PBrowser restarts.", _autoUpdateToggle)));
+        panel.Children.Add(Group("PBrowser updates",
+            Row("Automatic PBrowser updates", "Check GitHub for a newer PBrowser version in the background and install it automatically.", _autoUpdateAppToggle)));
         return panel;
     }
 
@@ -1118,8 +1129,12 @@ public sealed class SettingsPage : UserControl
         var engineStatus = new StackPanel { Spacing = 2 };
         engineStatus.Children.Add(_runtimeText);
         engineStatus.Children.Add(_updateStatusText);
+
+        var appUpdateStatus = new StackPanel { Spacing = 2 };
+        appUpdateStatus.Children.Add(_appUpdateStatusText);
         panel.Children.Add(Group("PBrowser",
             ValueRow("PBrowser", "A Windows-native Chromium browser built with WinUI 3 and the Edge WebView2 engine.", _appVersionText),
+            Row("PBrowser updates", "Check GitHub releases for a newer PBrowser version and install it automatically.", _checkAppUpdatesButton, appUpdateStatus),
             Row("Chromium engine", "Pages render with the Chromium-based Microsoft Edge WebView2 runtime.", _checkUpdatesButton, engineStatus),
             ValueRow("Windows", "The version of Windows that PBrowser is running on.", _windowsText),
             ValueRow(".NET runtime", "The .NET runtime that runs PBrowser.", _dotnetText),
@@ -1164,6 +1179,12 @@ public sealed class SettingsPage : UserControl
             if (_loading) return;
             var value = _autoUpdateToggle.IsOn;
             await SaveAsync(settings => settings.AutoUpdateChromium = value);
+        };
+        _autoUpdateAppToggle.Toggled += async (_, _) =>
+        {
+            if (_loading) return;
+            var value = _autoUpdateAppToggle.IsOn;
+            await SaveAsync(settings => settings.AutoUpdateApp = value);
         };
         _themeCombo.SelectionChanged += async (_, _) =>
         {
@@ -1311,6 +1332,29 @@ public sealed class SettingsPage : UserControl
         {
             _checkingUpdates = false;
             _checkUpdatesButton.IsEnabled = true;
+            Refresh();
+        }
+    }
+
+    private async Task CheckForAppUpdatesAsync()
+    {
+        if (_checkingAppUpdates)
+            return;
+        _checkingAppUpdates = true;
+        _checkAppUpdatesButton.IsEnabled = false;
+        _appUpdateStatusText.Text = "Checking for updates…";
+        try
+        {
+            await _context.CheckForAppUpdatesAsync();
+        }
+        catch (Exception ex)
+        {
+            _context.Notify("Could not check for PBrowser updates: " + ex.Message, NoticeKind.Error);
+        }
+        finally
+        {
+            _checkingAppUpdates = false;
+            _checkAppUpdatesButton.IsEnabled = true;
             Refresh();
         }
     }
