@@ -21,6 +21,7 @@ public sealed class BrowserTab
     public bool IsPrivate { get; init; }
     public bool IsLoading { get; set; }
     public bool IsSuspended { get; set; }
+    public bool IsPinned { get; set; }
     // A tab restored from the last session waits for its first activation
     // before its WebView is created.
     public bool IsDeferredLoad { get; set; }

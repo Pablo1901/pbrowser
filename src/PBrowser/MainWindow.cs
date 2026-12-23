@@ -1004,6 +1004,51 @@ public sealed partial class MainWindow : Window
         return bar;
     }
 
+    private async Task HandleSidebarDropAsync(DragEventArgs e)
+    {
+        try
+        {
+            string? url = null;
+            string title = "";
+            if (e.DataView.Contains(StandardDataFormats.Text))
+            {
+                var text = (await e.DataView.GetTextAsync())?.Trim() ?? "";
+                if (UrlHelper.TryNormalizeSiteUrl(text, out var normalized))
+                {
+                    url = normalized;
+                    title = UrlHelper.GetDisplayHost(normalized);
+                }
+                else
+                {
+                    var dragged = _services.Bookmarks.FindById(text);
+                    if (dragged is not null)
+                    {
+                        url = dragged.Url;
+                        title = dragged.Title;
+                    }
+                }
+            }
+            if (url is null && e.DataView.Contains(StandardDataFormats.Uri))
+            {
+                var uri = await e.DataView.GetUriAsync();
+                if (uri is not null && UrlHelper.TryNormalizeSiteUrl(uri.AbsoluteUri, out var normalized))
+                {
+                    url = normalized;
+                    title = string.IsNullOrWhiteSpace(uri.Host) ? "" : uri.Host;
+                }
+            }
+            if (string.IsNullOrWhiteSpace(url))
+                return;
+            await _services.Bookmarks.AddAsync(string.IsNullOrWhiteSpace(title) ? UrlHelper.GetDisplayHost(url) : title, url);
+            RefreshBookmarksBar();
+            ShowNotice("Added bookmark", NoticeKind.Success);
+        }
+        catch
+        {
+            // Ignore malformed drops.
+        }
+    }
+
     private static void AddToolbarChild(Grid bar, FrameworkElement element, int column)
     {
         Grid.SetColumn(element, column);
@@ -1237,6 +1282,19 @@ public sealed partial class MainWindow : Window
         // The rail (sidebar) is rebuilt from settings: pinned apps, visible
         // buttons, and a left/right position chosen in the customize dialog.
         _rail = new Grid { Width = 48 };
+        _rail.AllowDrop = true;
+        _rail.DragOver += (_, e) =>
+        {
+            e.AcceptedOperation = DataPackageOperation.Move | DataPackageOperation.Copy;
+            e.DragUIOverride.IsGlyphVisible = false;
+            e.DragUIOverride.Caption = "Add";
+            e.Handled = true;
+        };
+        _rail.Drop += async (_, e) =>
+        {
+            e.Handled = true;
+            await HandleSidebarDropAsync(e);
+        };
         Grid.SetColumn(_rail, 0);
         _mainRow.Children.Add(_rail);
 

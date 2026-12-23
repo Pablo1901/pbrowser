@@ -342,15 +342,22 @@ public sealed partial class MainWindow
                 tab.TitleText.Foreground = highlighted ? Palette.TextPrimary : Palette.TextSecondary;
                 tab.TitleText.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
             }
+            if (tab.Root is not null)
+            {
+                tab.Root.Width = tab.IsPinned ? 40 : 200;
+            }
+            if (tab.TitleText is not null)
+                tab.TitleText.Visibility = tab.IsPinned ? Visibility.Collapsed : Visibility.Visible;
             if (tab.CloseButton is not null)
             {
                 // Keep the button's space reserved so titles do not shift on hover.
+                tab.CloseButton.Visibility = tab.IsPinned ? Visibility.Collapsed : Visibility.Visible;
                 tab.CloseButton.Opacity = highlighted ? 1 : 0;
-                tab.CloseButton.IsHitTestVisible = highlighted;
+                tab.CloseButton.IsHitTestVisible = highlighted && !tab.IsPinned;
             }
             if (tab.MuteButton is not null)
             {
-                var playing = tab.Media?.IsPlaying == true;
+                var playing = tab.Media?.IsPlaying == true && !tab.IsPinned;
                 tab.MuteButton.Visibility = playing ? Visibility.Visible : Visibility.Collapsed;
                 var muted = tab.WebView?.CoreWebView2?.IsMuted == true;
                 if (tab.MuteButton.Content is FontIcon muteIcon)
@@ -583,6 +590,27 @@ public sealed partial class MainWindow
         ActivateTab(keep);
     }
 
+    private void TogglePinTab(BrowserTab tab)
+    {
+        if (!_tabs.Contains(tab))
+            return;
+        tab.IsPinned = !tab.IsPinned;
+        var pinned = _tabs.Where(t => t.IsPinned).ToList();
+        var unpinned = _tabs.Where(t => !t.IsPinned).ToList();
+        _tabs.Clear();
+        foreach (var t in pinned) _tabs.Add(t);
+        foreach (var t in unpinned) _tabs.Add(t);
+        if (_tabPanel is not null)
+        {
+            _tabPanel.Children.Clear();
+            foreach (var t in _tabs)
+                if (t.Root is not null)
+                    _tabPanel.Children.Add(t.Root);
+        }
+        UpdateTabStripAppearance();
+        UpdateTitleBarPassthrough();
+    }
+
     private void DuplicateTab(BrowserTab tab)
     {
         if (tab.Kind == BrowserTabKind.Settings)
@@ -652,6 +680,7 @@ public sealed partial class MainWindow
         AddFlyoutItem(flyout, "New tab", "\uE710", () => NewTab(), shortcut: "Ctrl+T");
         AddFlyoutItem(flyout, "Reload", "\uE72C", () => ReloadTab(tab), enabled: tab.Kind == BrowserTabKind.Web, shortcut: "Ctrl+R");
         AddFlyoutItem(flyout, "Duplicate", "\uE8C8", () => DuplicateTab(tab), enabled: tab.Kind == BrowserTabKind.Web);
+        AddFlyoutItem(flyout, tab.IsPinned ? "Unpin tab" : "Pin tab", "\uE718", () => TogglePinTab(tab), enabled: tab.Kind == BrowserTabKind.Web);
         AddFlyoutItem(flyout, "Close tab", "\uE711", () => CloseTab(tab), shortcut: "Ctrl+W");
         AddFlyoutItem(flyout, "Close other tabs", "\uE711", () => CloseOtherTabs(tab), enabled: _tabs.Count > 1);
         flyout.Items.Add(new MenuFlyoutSeparator());
