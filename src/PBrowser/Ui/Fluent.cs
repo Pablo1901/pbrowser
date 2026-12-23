@@ -148,17 +148,20 @@ public static class Fluent
 
         // The default Button style paints a background on hover and press.
         // Local resource overrides keep the button icon-only in every state.
+        // Keep the button borderless, but show a square highlight on hover/press.
         foreach (var key in new[]
         {
-            "ButtonBackground", "ButtonBackgroundPointerOver", "ButtonBackgroundPressed", "ButtonBackgroundDisabled",
             "ButtonBorderBrush", "ButtonBorderBrushPointerOver", "ButtonBorderBrushPressed", "ButtonBorderBrushDisabled"
         })
         {
             button.Resources[key] = transparent;
         }
+        button.Resources["ButtonBackground"] = transparent;
+        button.Resources["ButtonBackgroundDisabled"] = transparent;
+        button.Resources["ButtonBackgroundPointerOver"] = Palette.TabHover;
+        button.Resources["ButtonBackgroundPressed"] = Palette.TabActive;
 
-        button.PointerEntered += (_, _) => { if (button.IsEnabled) content.Opacity = 0.7; };
-        button.PointerExited += (_, _) => { content.Opacity = button.IsEnabled ? 1.0 : 0.4; };
+        button.PointerExited += (_, _) => { if (button.IsEnabled) content.Opacity = 1.0; };
         button.IsEnabledChanged += (_, _) => { content.Opacity = button.IsEnabled ? 1.0 : 0.4; };
 
         if (!string.IsNullOrEmpty(tooltip))

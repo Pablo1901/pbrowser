@@ -706,6 +706,16 @@ public sealed partial class MainWindow
 
         if (tab.Kind is BrowserTabKind.Web or BrowserTabKind.Settings)
         {
+            // Detach the WebView so media and other background activity stop
+            // when leaving the page for the new-tab page.
+            if (tab.Kind == BrowserTabKind.Web)
+            {
+                if (HasActiveDownloadsForTab(tab.Id))
+                    DetachWebViewForDownload(tab);
+                else
+                    DetachWebView(tab);
+                tab.Media = null;
+            }
             tab.Kind = BrowserTabKind.NewTab;
             tab.Url = "";
             tab.Title = "New tab";
@@ -720,6 +730,7 @@ public sealed partial class MainWindow
         UpdateStatusBar();
         UpdateVaultUi();
         UpdateWindowTitle();
+        UpdateMediaUi();
         UpdateRailState();
     }
 
