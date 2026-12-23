@@ -606,6 +606,8 @@ public sealed partial class MainWindow
             foreach (var t in _tabs)
                 if (t.Root is not null)
                     _tabPanel.Children.Add(t.Root);
+            if (_newTabButton is not null)
+                _tabPanel.Children.Add(_newTabButton);
         }
         UpdateTabStripAppearance();
         UpdateTitleBarPassthrough();
