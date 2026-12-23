@@ -192,20 +192,45 @@ public sealed class NewsService
         }
     }
 
-    public async Task<IReadOnlyList<NewsItem>> GetHeadlinesAsync(int max = 6, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<NewsItem>> GetHeadlinesAsync(int max = 6, IEnumerable<string>? feedUrls = null, CancellationToken cancellationToken = default)
     {
-        try
+        var urls = (feedUrls ?? Array.Empty<string>())
+            .Select(u => (u ?? "").Trim())
+            .Where(u => u.Length > 0 && UrlHelper.IsHttpUrl(u))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (urls.Count == 0)
+            urls.Add(DefaultFeedUrl);
+
+        var all = new List<NewsItem>();
+        foreach (var url in urls)
         {
-            using var response = await _http.GetAsync(DefaultFeedUrl, cancellationToken).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
-                return Array.Empty<NewsItem>();
-            var xml = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-            return ParseFeed(xml, max);
+            try
+            {
+                using var response = await _http.GetAsync(url, cancellationToken).ConfigureAwait(false);
+                if (!response.IsSuccessStatusCode)
+                    continue;
+                var xml = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                all.AddRange(ParseFeed(xml, max));
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
+            {
+                // Try the next feed.
+            }
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
+
+        // Deduplicate by link and keep the newest items first.
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var result = new List<NewsItem>();
+        foreach (var item in all.OrderByDescending(i => i.PublishedAt ?? DateTimeOffset.MinValue))
         {
-            return Array.Empty<NewsItem>();
+            if (result.Count >= max)
+                break;
+            if (!seen.Add(item.Link))
+                continue;
+            result.Add(item);
         }
+        return result;
     }
 
     /// <summary>Reads the headlines from an RSS document.</summary>

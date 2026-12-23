@@ -145,6 +145,25 @@ public sealed class SettingsStore
             : BrowserSettings.QuickLinksTwoRows;
         settings.NewTabQuickLinks = SanitizeQuickLinks(settings.NewTabQuickLinks);
 
+        var feeds = new List<string>();
+        if (settings.NewTabNewsFeeds is not null)
+        {
+            foreach (var feed in settings.NewTabNewsFeeds)
+            {
+                if (feeds.Count >= 10)
+                    break;
+                var url = (feed ?? "").Trim();
+                if (url.Length == 0 || url.Length > 2048)
+                    continue;
+                if (!UrlHelper.IsHttpUrl(url))
+                    continue;
+                if (feeds.Contains(url, StringComparer.OrdinalIgnoreCase))
+                    continue;
+                feeds.Add(url);
+            }
+        }
+        settings.NewTabNewsFeeds = feeds;
+
         settings.Profiles = SanitizeProfiles(settings.Profiles);
         var activeProfile = settings.Profiles.FirstOrDefault(p =>
             string.Equals(p.Id, settings.ActiveProfileId, StringComparison.OrdinalIgnoreCase));

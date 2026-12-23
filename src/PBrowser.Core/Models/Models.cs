@@ -257,6 +257,7 @@ public sealed class BrowserSettings
     public bool NewTabShowRecent { get; set; } = true;
     public bool NewTabShowWeather { get; set; }
     public bool NewTabShowNews { get; set; }
+    public List<string> NewTabNewsFeeds { get; set; } = new();
     public bool NewTabWallpaperEnabled { get; set; }
     public string NewTabWallpaperPath { get; set; } = "";
     public string NewTabWeatherCity { get; set; } = "";

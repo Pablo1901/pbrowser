@@ -268,6 +268,25 @@ public sealed partial class MainWindow
         content.Children.Add(weatherUnitCheck);
         content.Children.Add(Fluent.Divider());
 
+        content.Children.Add(DialogSectionTitle("News feeds"));
+        content.Children.Add(Fluent.Caption("One RSS feed URL per line. Leave empty to use the default BBC News feed.", wrap: true));
+        var newsFeedsBox = new TextBox
+        {
+            Text = string.Join("\n", current.NewTabNewsFeeds ?? new List<string>()),
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap,
+            Height = 90,
+            FontSize = 13,
+            Background = Palette.InputFill,
+            Foreground = Palette.TextPrimary,
+            BorderBrush = Palette.CardStroke,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(10, 8, 10, 8)
+        };
+        content.Children.Add(newsFeedsBox);
+        content.Children.Add(Fluent.Divider());
+
         content.Children.Add(DialogSectionTitle("Wallpaper"));
         content.Children.Add(Fluent.Caption("Off keeps the Mica background. On shows your image behind the page content.", wrap: true));
         content.Children.Add(DialogRow("Use a wallpaper", "The image is copied into the PBrowser data folder.", wallpaperToggle));
@@ -302,6 +321,11 @@ public sealed partial class MainWindow
                 updated.NewTabShowRecent = recentCheck.IsChecked == true;
                 updated.NewTabShowWeather = weatherCheck.IsChecked == true;
                 updated.NewTabShowNews = newsCheck.IsChecked == true;
+                updated.NewTabNewsFeeds = newsFeedsBox.Text
+                    .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                    .Select(s => s.Trim())
+                    .Where(s => s.Length > 0)
+                    .ToList();
                 updated.NewTabWallpaperEnabled = wallpaperToggle.IsOn && !string.IsNullOrWhiteSpace(wallpaperPath);
                 updated.NewTabWallpaperPath = wallpaperPath;
                 updated.NewTabQuickLinksLayout = layoutCombo.SelectedIndex == 0

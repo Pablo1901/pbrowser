@@ -582,7 +582,7 @@ public sealed class NewTabView : UserControl
         IReadOnlyList<NewsItem> items = Array.Empty<NewsItem>();
         try
         {
-            items = await _services.News.GetHeadlinesAsync(NewsCount);
+            items = await _services.News.GetHeadlinesAsync(NewsCount, _services.Settings.Current.NewTabNewsFeeds);
         }
         catch { }
 
