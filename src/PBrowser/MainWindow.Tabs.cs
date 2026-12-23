@@ -917,7 +917,7 @@ public sealed partial class MainWindow
             };
             button.DragOver += (sender, e) =>
             {
-                e.AcceptedOperation = DataPackageOperation.Move;
+                e.AcceptedOperation = DataPackageOperation.Move | DataPackageOperation.Copy;
                 e.DragUIOverride.IsGlyphVisible = false;
                 e.DragUIOverride.Caption = "Move";
                 e.Handled = true;

@@ -951,6 +951,18 @@ public sealed partial class MainWindow : Window
         };
 
         Fluent.CenterTextBoxText(_addressBar);
+        _addressBar.CanDrag = true;
+        _addressBar.DragStarting += (_, e) =>
+        {
+            var text = _addressBar.SelectedText;
+            if (string.IsNullOrWhiteSpace(text))
+                text = _addressBar.Text;
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                e.Data.SetText(text);
+                e.AllowedOperations = DataPackageOperation.Copy | DataPackageOperation.Move;
+            }
+        };
         Grid.SetColumn(_addressBar, 1);
         addressGrid.Children.Add(_addressBar);
 
@@ -1077,7 +1089,7 @@ public sealed partial class MainWindow : Window
         };
         _bookmarksItems.DragOver += (s, e) =>
         {
-            e.AcceptedOperation = DataPackageOperation.Move;
+            e.AcceptedOperation = DataPackageOperation.Move | DataPackageOperation.Copy;
             e.DragUIOverride.IsGlyphVisible = false;
             e.DragUIOverride.Caption = "Move";
             e.Handled = true;
