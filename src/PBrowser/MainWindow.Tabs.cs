@@ -472,6 +472,10 @@ public sealed partial class MainWindow
 
         _backButton.IsEnabled = _openHub is not null || (core?.CanGoBack ?? false);
         _forwardButton.IsEnabled = _openHub is null && (core?.CanGoForward ?? false);
+        if (_backButton.Content is FontIcon backIcon)
+            backIcon.Foreground = _backButton.IsEnabled ? Palette.TextPrimary : Palette.TextSecondary;
+        if (_forwardButton.Content is FontIcon forwardIcon)
+            forwardIcon.Foreground = _forwardButton.IsEnabled ? Palette.TextPrimary : Palette.TextSecondary;
         _reloadButton.IsEnabled = _openHub is null && tab is { Kind: BrowserTabKind.Web } && core is not null;
         if (_homeButton is not null)
             _homeButton.IsEnabled = _openHub is not null || tab is { Kind: BrowserTabKind.Web } or { Kind: BrowserTabKind.Settings };
