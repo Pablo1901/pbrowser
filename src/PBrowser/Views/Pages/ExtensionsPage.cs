@@ -327,8 +327,8 @@ public sealed class ExtensionsPage : UserControl
             pinIcon.Foreground = Palette.AccentText;
         controls.Children.Add(pin);
 
-        var settings = Fluent.IconButton("\uE713", "Extension settings", (_, _) => OpenExtensionSettings(extension), 14, 32, 32);
-        controls.Children.Add(settings);
+        var settingsButton = Fluent.IconButton("\uE713", "Extension settings", (_, _) => OpenExtensionSettings(extension), 14, 32, 32);
+        controls.Children.Add(settingsButton);
 
         var remove = Fluent.IconButton("\uE74D", "Remove extension", async (_, _) =>
         {

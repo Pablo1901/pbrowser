@@ -290,7 +290,7 @@ public sealed partial class MainWindow
 
     private Button CreateExtensionsToolbarButton()
     {
-        var button = Fluent.ToolbarButton("\uEA86", "Extensions", (_, _) => { }, 16, 36, 34);
+        var button = Fluent.ToolbarButton("\uEA86", "Extensions", (_, _) => { }, 16, null, 36, 34);
         var flyout = new MenuFlyout();
         button.Click += (_, _) => ShowExtensionsMenu(flyout, button);
         return button;
