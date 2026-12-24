@@ -2,30 +2,6 @@ using System.Text.Json.Serialization;
 
 namespace PBrowser.Core.Models;
 
-public sealed class PasswordEntry
-{
-    public string Id { get; set; } = Guid.NewGuid().ToString("N");
-    public string Title { get; set; } = "";
-    public string Url { get; set; } = "";
-    public string Username { get; set; } = "";
-    public string Password { get; set; } = "";
-    public string Notes { get; set; } = "";
-    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
-    public DateTimeOffset ModifiedAt { get; set; } = DateTimeOffset.UtcNow;
-
-    public PasswordEntry Clone() => new()
-    {
-        Id = Id,
-        Title = Title,
-        Url = Url,
-        Username = Username,
-        Password = Password,
-        Notes = Notes,
-        CreatedAt = CreatedAt,
-        ModifiedAt = ModifiedAt
-    };
-}
-
 public sealed class BookmarkEntry
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
@@ -238,7 +214,6 @@ public sealed class BrowserSettings
     public bool ShowBookmarksBar { get; set; }
     public bool AutoUpdateChromium { get; set; } = true;
     public bool AutoUpdateApp { get; set; } = true;
-    public int AutoLockMinutes { get; set; } = 15;
     public string DownloadsFolder { get; set; } = "";
 
     // Chrome customization
@@ -269,9 +244,6 @@ public sealed class BrowserSettings
     // Profiles
     public List<BrowserProfile> Profiles { get; set; } = DefaultProfiles();
     public string ActiveProfileId { get; set; } = DefaultProfileId;
-
-    // Autofill and passwords
-    public bool OfferSavePasswords { get; set; } = true;
 
     // Privacy and security
     public bool SaveHistory { get; set; } = true;

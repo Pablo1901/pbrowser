@@ -406,6 +406,7 @@ public sealed partial class MainWindow
                 IsChecked = Has(current.ToolbarItems, meta.Id),
                 IsEnabled = meta.AllowToolbar,
                 MinWidth = 0,
+                HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Center
             };
             var sidebarCheck = new CheckBox
@@ -413,6 +414,7 @@ public sealed partial class MainWindow
                 Content = "Sidebar",
                 IsChecked = Has(current.SidebarItems, meta.Id),
                 MinWidth = 0,
+                HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Center
             };
             toolbarChecks[meta.Id] = toolbarCheck;

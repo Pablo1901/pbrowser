@@ -6,7 +6,6 @@ public sealed class SettingsStore
 {
     private static readonly string[] ValidThemes = { "System", "Light", "Dark" };
     private static readonly string[] ValidSidebarPositions = { "Left", "Right" };
-    private static readonly int[] ValidAutoLockMinutes = { 0, 5, 15, 30, 60 };
     private static readonly string[] ValidStartupBehaviors =
         { BrowserSettings.StartupNewTab, BrowserSettings.StartupContinue, BrowserSettings.StartupOpenPage };
 
@@ -49,12 +48,14 @@ public sealed class SettingsStore
     public static BrowserSettings Clone(BrowserSettings settings) => new()
     {
         Theme = settings.Theme,
+        UseSystemAccentColor = settings.UseSystemAccentColor,
+        AccentColor = settings.AccentColor,
         SearchEngine = settings.SearchEngine,
         UseMica = settings.UseMica,
         ShowPageFrame = settings.ShowPageFrame,
         ShowBookmarksBar = settings.ShowBookmarksBar,
         AutoUpdateChromium = settings.AutoUpdateChromium,
-        AutoLockMinutes = settings.AutoLockMinutes,
+        AutoUpdateApp = settings.AutoUpdateApp,
         DownloadsFolder = settings.DownloadsFolder,
         ShowSidebar = settings.ShowSidebar,
         SidebarPosition = settings.SidebarPosition,
@@ -69,6 +70,7 @@ public sealed class SettingsStore
         NewTabShowRecent = settings.NewTabShowRecent,
         NewTabShowWeather = settings.NewTabShowWeather,
         NewTabShowNews = settings.NewTabShowNews,
+        NewTabNewsFeeds = settings.NewTabNewsFeeds is null ? new List<string>() : new List<string>(settings.NewTabNewsFeeds),
         NewTabWallpaperEnabled = settings.NewTabWallpaperEnabled,
         NewTabWallpaperPath = settings.NewTabWallpaperPath,
         NewTabWeatherCity = settings.NewTabWeatherCity,
@@ -83,7 +85,6 @@ public sealed class SettingsStore
             ? BrowserSettings.DefaultProfiles()
             : settings.Profiles.Where(p => p is not null).Select(p => p.Clone()).ToList(),
         ActiveProfileId = settings.ActiveProfileId,
-        OfferSavePasswords = settings.OfferSavePasswords,
         SaveHistory = settings.SaveHistory,
         MemorySaver = settings.MemorySaver,
         StartupBehavior = settings.StartupBehavior,
@@ -110,9 +111,6 @@ public sealed class SettingsStore
 
         var engine = SearchEngines.Get(settings.SearchEngine);
         settings.SearchEngine = engine.Name;
-
-        if (!ValidAutoLockMinutes.Contains(settings.AutoLockMinutes))
-            settings.AutoLockMinutes = 15;
 
         settings.DownloadsFolder = (settings.DownloadsFolder ?? "").Trim();
 

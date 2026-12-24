@@ -305,7 +305,7 @@ internal sealed class SetupWindow : Window
 
         var tagline = new TextBlock
         {
-            Text = "A fast, Chromium-based browser for Windows with Mica, a password manager, and extensions.",
+            Text = "A fast, Chromium-based browser for Windows with Mica and extensions.",
             FontSize = 13.5,
             Foreground = _textSecondary,
             TextWrapping = TextWrapping.Wrap,
@@ -331,7 +331,7 @@ internal sealed class SetupWindow : Window
 
         var features = new StackPanel { Margin = new Thickness(0, 28, 0, 0) };
         features.Children.Add(FeatureRow("Chromium engine (WebView2)"));
-        features.Children.Add(FeatureRow("Encrypted local password vault"));
+        features.Children.Add(FeatureRow("Bookmarks, history, and downloads"));
         features.Children.Add(FeatureRow("Unpacked Chromium extensions"));
         panel.Children.Add(features);
 
@@ -827,7 +827,7 @@ internal sealed class SetupWindow : Window
             _installButton.Content = "Update";
             var current = string.IsNullOrWhiteSpace(installedVersion) ? "an earlier version" : installedVersion;
             ShowWelcomeNote(
-                $"PBrowser {current} is already installed. Select Update to replace it with version {_version}. Your bookmarks, history, passwords, and settings stay in place.",
+                $"PBrowser {current} is already installed. Select Update to replace it with version {_version}. Your bookmarks, history, and settings stay in place.",
                 warning: false);
             return;
         }

@@ -1,6 +1,3 @@
-using System.Runtime.InteropServices;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using PBrowser.Core.Models;
 
@@ -20,7 +17,6 @@ public sealed class ImportProfile
     public string Folder { get; init; } = "";
     public bool HasBookmarks { get; init; }
     public bool HasHistory { get; init; }
-    public bool HasPasswords { get; init; }
     public bool IsDefault { get; init; }
 }
 
@@ -30,22 +26,16 @@ public sealed class DetectedBrowser
     public string Id { get; init; } = "";
     public string Name { get; init; } = "";
     public BrowserFamily Family { get; init; }
-    public string LocalStatePath { get; init; } = "";
     public IReadOnlyList<ImportProfile> Profiles { get; init; } = Array.Empty<ImportProfile>();
-    public bool SupportsPasswords => Family == BrowserFamily.Chromium;
 }
 
-public sealed record BrowserImportSelection(bool Bookmarks, bool History, bool Passwords);
+public sealed record BrowserImportSelection(bool Bookmarks, bool History);
 
 /// <summary>Data read from one browser profile, ready to add to PBrowser.</summary>
 public sealed class BrowserImportData
 {
     public IReadOnlyList<BookmarkEntry> Bookmarks { get; init; } = Array.Empty<BookmarkEntry>();
     public IReadOnlyList<HistoryEntry> History { get; init; } = Array.Empty<HistoryEntry>();
-    public IReadOnlyList<PasswordEntry> Passwords { get; init; } = Array.Empty<PasswordEntry>();
-
-    /// <summary>True when saved passwords exist but cannot be decrypted on this PC.</summary>
-    public bool PasswordsLocked { get; init; }
 }
 
 /// <summary>
@@ -96,7 +86,6 @@ public sealed class BrowserImportDetector
         if (string.IsNullOrWhiteSpace(userData) || !Directory.Exists(userData))
             return;
 
-        var localState = Path.Combine(userData, "Local State");
         var profiles = new List<ImportProfile>();
         if (singleProfile)
         {
@@ -155,7 +144,6 @@ public sealed class BrowserImportDetector
             Id = id,
             Name = name,
             Family = BrowserFamily.Chromium,
-            LocalStatePath = localState,
             Profiles = profiles
         });
     }
@@ -167,15 +155,13 @@ public sealed class BrowserImportDetector
         Folder = folder,
         HasBookmarks = File.Exists(Path.Combine(folder, "Bookmarks")),
         HasHistory = File.Exists(Path.Combine(folder, "History")),
-        HasPasswords = File.Exists(Path.Combine(folder, "Login Data")),
         IsDefault = isDefault
     };
 
     private static bool LooksLikeChromiumProfile(string folder) =>
         File.Exists(Path.Combine(folder, "Preferences")) ||
         File.Exists(Path.Combine(folder, "Bookmarks")) ||
-        File.Exists(Path.Combine(folder, "History")) ||
-        File.Exists(Path.Combine(folder, "Login Data"));
+        File.Exists(Path.Combine(folder, "History"));
 
     private static Dictionary<string, string> ReadProfileNames(string userData)
     {
@@ -302,15 +288,12 @@ public sealed class BrowserImportDetector
             Folder = folder,
             HasBookmarks = places,
             HasHistory = places,
-            HasPasswords = false,
             IsDefault = isDefault
         };
     }
 
     private static bool LooksLikeFirefoxProfile(string folder) =>
-        File.Exists(Path.Combine(folder, "places.sqlite")) ||
-        File.Exists(Path.Combine(folder, "logins.json")) ||
-        File.Exists(Path.Combine(folder, "key4.db"));
+        File.Exists(Path.Combine(folder, "places.sqlite"));
 
     private static List<(string Name, string Path, bool IsRelative, bool IsDefault)> ParseProfilesIni(string path)
     {
@@ -364,12 +347,11 @@ public sealed class BrowserImportDetector
     }
 }
 
-/// <summary>Reads bookmarks, history, and saved logins from a detected browser profile.</summary>
+/// <summary>Reads bookmarks and history from a detected browser profile.</summary>
 public static class BrowserImportReader
 {
     public const int MaxBookmarks = 5000;
     public const int MaxHistory = 3000;
-    public const int MaxPasswords = 5000;
 
     private const long UnixEpochOffsetSeconds = 11644473600L;
     private const long MinUnixSeconds = 315532800L;   // 1980-01-01
@@ -379,8 +361,6 @@ public static class BrowserImportReader
     {
         var bookmarks = new List<BookmarkEntry>();
         var history = new List<HistoryEntry>();
-        var passwords = new List<PasswordEntry>();
-        var passwordsLocked = false;
 
         try
         {
@@ -390,14 +370,6 @@ public static class BrowserImportReader
                     bookmarks.AddRange(ReadChromiumBookmarks(Path.Combine(profile.Folder, "Bookmarks")));
                 if (selection.History)
                     history.AddRange(ReadChromiumHistory(Path.Combine(profile.Folder, "History")));
-                if (selection.Passwords)
-                {
-                    var key = ChromiumPasswordCrypto.GetKeyFromLocalState(browser.LocalStatePath);
-                    if (key is null)
-                        passwordsLocked = File.Exists(Path.Combine(profile.Folder, "Login Data"));
-                    else
-                        passwords.AddRange(ReadChromiumPasswords(Path.Combine(profile.Folder, "Login Data"), key, browser.Name));
-                }
             }
             else
             {
@@ -406,8 +378,6 @@ public static class BrowserImportReader
                     bookmarks.AddRange(ReadFirefoxBookmarks(places));
                 if (selection.History)
                     history.AddRange(ReadFirefoxHistory(places));
-                if (selection.Passwords)
-                    passwordsLocked = true;
             }
         }
         catch
@@ -418,9 +388,7 @@ public static class BrowserImportReader
         return new BrowserImportData
         {
             Bookmarks = bookmarks,
-            History = history,
-            Passwords = passwords,
-            PasswordsLocked = passwordsLocked
+            History = history
         };
     }
 
@@ -600,46 +568,6 @@ public static class BrowserImportReader
     }
 
     // ------------------------------------------------------------------
-    // Chromium saved passwords (Login Data)
-    // ------------------------------------------------------------------
-
-    public static IReadOnlyList<PasswordEntry> ReadChromiumPasswords(string? loginDb, byte[]? key, string browserName, int max = MaxPasswords)
-    {
-        var result = new List<PasswordEntry>();
-        if (max <= 0 || key is null || key.Length is not (16 or 24 or 32) ||
-            string.IsNullOrWhiteSpace(loginDb) || !File.Exists(loginDb))
-        {
-            return result;
-        }
-        var db = SqliteDatabase.Open(loginDb);
-        if (db.IsEmpty)
-            return result;
-        foreach (var row in db.ReadTable("logins", max * 4))
-        {
-            if (result.Count >= max)
-                break;
-            var origin = row.GetString("origin_url");
-            var encrypted = row.GetBlob("password_value");
-            if (encrypted is null || encrypted.Length == 0)
-                continue;
-            if (!UrlHelper.TryNormalizeSiteUrl(origin, out var url))
-                continue;
-            var password = ChromiumPasswordCrypto.Decrypt(encrypted, key);
-            if (string.IsNullOrEmpty(password))
-                continue;
-            result.Add(new PasswordEntry
-            {
-                Title = UrlHelper.GetDisplayHost(url),
-                Url = url,
-                Username = (row.GetString("username_value") ?? "").Trim(),
-                Password = password!,
-                Notes = "Imported from " + browserName
-            });
-        }
-        return result;
-    }
-
-    // ------------------------------------------------------------------
     // Time helpers
     // ------------------------------------------------------------------
 
@@ -670,140 +598,5 @@ public static class BrowserImportReader
         return node.TryGetProperty(property, out var element) && element.ValueKind == JsonValueKind.String
             ? (element.GetString() ?? "").Trim()
             : "";
-    }
-}
-
-/// <summary>
-/// Decrypts Chromium saved passwords. Modern Chromium browsers encrypt each
-/// password with AES-256-GCM using a key that Windows DPAPI protects in the
-/// browser's Local State file. Older passwords are protected with DPAPI alone.
-/// Reading the key needs Windows; decryption with a known key works anywhere.
-/// </summary>
-public static class ChromiumPasswordCrypto
-{
-    [StructLayout(LayoutKind.Sequential)]
-    private struct DataBlob
-    {
-        public int Size;
-        public IntPtr Data;
-    }
-
-    [DllImport("crypt32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool CryptUnprotectData(
-        ref DataBlob dataIn,
-        IntPtr description,
-        IntPtr entropy,
-        IntPtr reserved,
-        IntPtr prompt,
-        int flags,
-        out DataBlob dataOut);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern IntPtr LocalFree(IntPtr memory);
-
-    /// <summary>Reads and decrypts the Chromium password key from Local State. Returns null on failure.</summary>
-    public static byte[]? GetKeyFromLocalState(string? localStatePath)
-    {
-        if (!OperatingSystem.IsWindows() || string.IsNullOrWhiteSpace(localStatePath) || !File.Exists(localStatePath))
-            return null;
-        try
-        {
-            using var stream = new FileStream(localStatePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            using var document = JsonDocument.Parse(stream, new JsonDocumentOptions
-            {
-                AllowTrailingCommas = true,
-                CommentHandling = JsonCommentHandling.Skip
-            });
-            if (!document.RootElement.TryGetProperty("os_crypt", out var osCrypt) || osCrypt.ValueKind != JsonValueKind.Object)
-                return null;
-            if (!osCrypt.TryGetProperty("encrypted_key", out var encryptedKey) || encryptedKey.ValueKind != JsonValueKind.String)
-                return null;
-            var raw = Convert.FromBase64String(encryptedKey.GetString() ?? "");
-            if (raw.Length <= 5 || raw[0] != (byte)'D' || raw[1] != (byte)'P' || raw[2] != (byte)'A' || raw[3] != (byte)'P' || raw[4] != (byte)'I')
-                return null;
-            var stripped = new byte[raw.Length - 5];
-            Buffer.BlockCopy(raw, 5, stripped, 0, stripped.Length);
-            var key = UnprotectDpapi(stripped);
-            return key is { Length: 16 or 24 or 32 } ? key : null;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or FormatException)
-        {
-            return null;
-        }
-    }
-
-    /// <summary>Decrypts one Login Data password value with the given AES key.</summary>
-    public static string? Decrypt(byte[]? encrypted, byte[]? key)
-    {
-        if (encrypted is null || encrypted.Length == 0)
-            return null;
-
-        if (encrypted.Length >= 3 && encrypted[0] == (byte)'v' && encrypted[1] == (byte)'1' &&
-            (encrypted[2] == (byte)'0' || encrypted[2] == (byte)'1'))
-        {
-            if (key is null || key.Length is not (16 or 24 or 32) || encrypted.Length < 3 + 12 + 16)
-                return null;
-            try
-            {
-                var nonce = encrypted.AsSpan(3, 12);
-                var tag = encrypted.AsSpan(encrypted.Length - 16, 16);
-                var cipher = encrypted.AsSpan(15, encrypted.Length - 15 - 16);
-                var plain = new byte[cipher.Length];
-                using (var aes = new AesGcm(key, 16))
-                    aes.Decrypt(nonce, cipher, tag, plain);
-                return Encoding.UTF8.GetString(plain);
-            }
-            catch (CryptographicException)
-            {
-                return null;
-            }
-            catch (ArgumentException)
-            {
-                return null;
-            }
-        }
-
-        // Chrome 127 and later can use app-bound encryption ("v20"); it cannot be
-        // read outside the browser process, so that entry is skipped.
-        if (encrypted.Length >= 3 && encrypted[0] == (byte)'v' && encrypted[1] == (byte)'2' && encrypted[2] == (byte)'0')
-            return null;
-
-        var legacy = UnprotectDpapi(encrypted);
-        return legacy is { Length: > 0 } ? Encoding.UTF8.GetString(legacy) : null;
-    }
-
-    /// <summary>Decrypts data protected by the current Windows user with DPAPI.</summary>
-    public static byte[]? UnprotectDpapi(byte[]? data)
-    {
-        if (data is null || data.Length == 0 || !OperatingSystem.IsWindows())
-            return null;
-        var input = IntPtr.Zero;
-        var output = default(DataBlob);
-        try
-        {
-            input = Marshal.AllocHGlobal(data.Length);
-            Marshal.Copy(data, 0, input, data.Length);
-            var blob = new DataBlob { Size = data.Length, Data = input };
-            if (!CryptUnprotectData(ref blob, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 0x01, out output) ||
-                output.Data == IntPtr.Zero || output.Size <= 0)
-            {
-                return null;
-            }
-            var result = new byte[output.Size];
-            Marshal.Copy(output.Data, result, 0, output.Size);
-            return result;
-        }
-        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
-        {
-            return null;
-        }
-        finally
-        {
-            if (output.Data != IntPtr.Zero)
-                LocalFree(output.Data);
-            if (input != IntPtr.Zero)
-                Marshal.FreeHGlobal(input);
-        }
     }
 }

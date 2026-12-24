@@ -21,8 +21,10 @@ public sealed class HistoryPage : UserControl
         _searchBox = Fluent.TextBox("Search history");
         _searchBox.Width = 300;
         _searchBox.HorizontalAlignment = HorizontalAlignment.Left;
+        _searchBox.VerticalAlignment = VerticalAlignment.Center;
         _searchBox.TextChanged += (_, _) => RefreshList();
         _clearButton = Fluent.SecondaryButton("Clear all", async (_, _) => await ClearAllAsync(), glyph: "\uE74D", danger: true);
+        _clearButton.VerticalAlignment = VerticalAlignment.Center;
         Content = Build();
         Refresh();
     }

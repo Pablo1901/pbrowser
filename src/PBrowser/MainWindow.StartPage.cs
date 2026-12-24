@@ -20,10 +20,10 @@ public sealed partial class MainWindow
         var current = _services.Settings.Current;
 
         // Sections.
-        var quickCheck = new CheckBox { Content = "Quick links", IsChecked = current.NewTabShowQuickLinks, MinWidth = 0 };
-        var recentCheck = new CheckBox { Content = "Recent history", IsChecked = current.NewTabShowRecent, MinWidth = 0 };
-        var weatherCheck = new CheckBox { Content = "Weather", IsChecked = current.NewTabShowWeather, MinWidth = 0 };
-        var newsCheck = new CheckBox { Content = "News", IsChecked = current.NewTabShowNews, MinWidth = 0 };
+        var quickCheck = new CheckBox { Content = "Quick links", IsChecked = current.NewTabShowQuickLinks, MinWidth = 0, VerticalAlignment = VerticalAlignment.Center };
+        var recentCheck = new CheckBox { Content = "Recent history", IsChecked = current.NewTabShowRecent, MinWidth = 0, VerticalAlignment = VerticalAlignment.Center };
+        var weatherCheck = new CheckBox { Content = "Weather", IsChecked = current.NewTabShowWeather, MinWidth = 0, VerticalAlignment = VerticalAlignment.Center };
+        var newsCheck = new CheckBox { Content = "News", IsChecked = current.NewTabShowNews, MinWidth = 0, VerticalAlignment = VerticalAlignment.Center };
         var checks = new StackPanel { Spacing = 2 };
         checks.Children.Add(quickCheck);
         checks.Children.Add(recentCheck);
@@ -204,7 +204,7 @@ public sealed partial class MainWindow
 
         // Weather city.
         var cityBox = Fluent.TextBox("City, for example Berlin", current.NewTabWeatherCity ?? "");
-        var weatherUnitCheck = new CheckBox { Content = "Show temperature in Fahrenheit", IsChecked = current.NewTabWeatherFahrenheit, MinWidth = 0 };
+        var weatherUnitCheck = new CheckBox { Content = "Show temperature in Fahrenheit", IsChecked = current.NewTabWeatherFahrenheit, MinWidth = 0, VerticalAlignment = VerticalAlignment.Center };
         var weatherHint = Fluent.Caption(
             current.NewTabWeatherLatitude is not null && current.NewTabWeatherLongitude is not null
                 ? "Weather for " + (string.IsNullOrWhiteSpace(current.NewTabWeatherCity) ? "the saved place" : current.NewTabWeatherCity) + "."

@@ -23,6 +23,7 @@ public sealed class BookmarksPage : UserControl
         _searchBox = Fluent.TextBox("Search bookmarks");
         _searchBox.Width = 300;
         _searchBox.HorizontalAlignment = HorizontalAlignment.Left;
+        _searchBox.VerticalAlignment = VerticalAlignment.Center;
         _searchBox.TextChanged += (_, _) => RefreshList();
         Content = Build();
         Refresh();
@@ -47,6 +48,7 @@ public sealed class BookmarksPage : UserControl
         toolbar.Children.Add(_countText);
 
         var addButton = Fluent.PrimaryButton("Add bookmark", async (_, _) => await ShowBookmarkDialogAsync(null), glyph: "\uE710");
+        addButton.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(addButton, 3);
         toolbar.Children.Add(addButton);
 

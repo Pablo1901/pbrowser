@@ -41,6 +41,7 @@ public sealed class ExtensionsPage : UserControl
         };
 
         _storeInput = Fluent.TextBox("Store link or extension ID");
+        _storeInput.VerticalAlignment = VerticalAlignment.Center;
         _storeInput.TextChanged += (_, _) => SyncStoreFromInput();
         _storeInput.KeyDown += async (_, e) =>
         {
@@ -74,9 +75,11 @@ public sealed class ExtensionsPage : UserControl
         toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+        _loadButton.VerticalAlignment = VerticalAlignment.Center;
         toolbar.Children.Add(_loadButton);
 
         var refresh = Fluent.SecondaryButton("Refresh", (_, _) => Refresh(), glyph: "\uE72C");
+        refresh.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(refresh, 1);
         toolbar.Children.Add(refresh);
 

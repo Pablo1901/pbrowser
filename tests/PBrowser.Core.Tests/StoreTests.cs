@@ -202,7 +202,6 @@ public class DownloadAndSettingsStoreTests : IDisposable
         var settings = store.Current;
         settings.Theme = "dark";
         settings.SearchEngine = "duckduckgo";
-        settings.AutoLockMinutes = 999;
         settings.ShowBookmarksBar = true;
         settings.AutoUpdateChromium = false;
         await store.SaveAsync(settings);
@@ -210,7 +209,6 @@ public class DownloadAndSettingsStoreTests : IDisposable
         var reloaded = new SettingsStore(path);
         Assert.Equal("Dark", reloaded.Current.Theme);
         Assert.Equal("DuckDuckGo", reloaded.Current.SearchEngine);
-        Assert.Equal(15, reloaded.Current.AutoLockMinutes);
         Assert.True(reloaded.Current.ShowBookmarksBar);
         Assert.False(reloaded.Current.AutoUpdateChromium);
         Assert.True(reloaded.Current.UseMica);
@@ -226,12 +224,11 @@ public class DownloadAndSettingsStoreTests : IDisposable
     {
         var path = _temp.File("settings.json");
         await File.WriteAllTextAsync(path, """
-            { "theme": "neon", "searchEngine": "nope", "autoLockMinutes": 3, "useMica": false }
+            { "theme": "neon", "searchEngine": "nope", "useMica": false }
             """);
         var store = new SettingsStore(path);
         Assert.Equal("System", store.Current.Theme);
         Assert.Equal("Bing", store.Current.SearchEngine);
-        Assert.Equal(15, store.Current.AutoLockMinutes);
         Assert.False(store.Current.UseMica);
         Assert.True(store.Current.AutoUpdateChromium);
         Assert.Equal("Left", store.Current.SidebarPosition);
@@ -340,7 +337,6 @@ public class SettingsProfilesStartupAndSessionTests : IDisposable
         Assert.Equal("default", store.Current.ActiveProfileId);
         Assert.Single(store.Current.Profiles);
         Assert.Equal("Personal", store.Current.Profiles[0].Name);
-        Assert.True(store.Current.OfferSavePasswords);
         Assert.True(store.Current.SaveHistory);
         Assert.True(store.Current.MemorySaver);
         Assert.Equal("NewTab", store.Current.StartupBehavior);
@@ -359,7 +355,6 @@ public class SettingsProfilesStartupAndSessionTests : IDisposable
         settings.StartupBehavior = "openpage";
         settings.StartupUrl = " example.com/start ";
         settings.PreferredLanguage = "de-de";
-        settings.OfferSavePasswords = false;
         settings.SaveHistory = false;
         settings.MemorySaver = false;
         await store.SaveAsync(settings);
@@ -379,7 +374,6 @@ public class SettingsProfilesStartupAndSessionTests : IDisposable
         Assert.Equal("OpenPage", reloaded.StartupBehavior);
         Assert.Equal("https://example.com/start", reloaded.StartupUrl);
         Assert.Equal("de-DE", reloaded.PreferredLanguage);
-        Assert.False(reloaded.OfferSavePasswords);
         Assert.False(reloaded.SaveHistory);
         Assert.False(reloaded.MemorySaver);
         Assert.Equal("Work", reloaded.ActiveProfile.Name);

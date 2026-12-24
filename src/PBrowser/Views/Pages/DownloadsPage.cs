@@ -36,6 +36,7 @@ public sealed class DownloadsPage : UserControl
         toolbar.Children.Add(_countText);
 
         var folderButton = Fluent.SecondaryButton("Open downloads folder", (_, _) => OpenDownloadsFolder(), glyph: "\uE8B7");
+        folderButton.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(folderButton, 1);
         toolbar.Children.Add(folderButton);
 

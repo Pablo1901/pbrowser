@@ -19,8 +19,3 @@ public sealed class TempDirectory : IDisposable
         try { Directory.Delete(Path, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 }
-
-public static class TestData
-{
-    public const int FastIterations = 20_000;
-}

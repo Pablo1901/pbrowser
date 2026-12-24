@@ -67,6 +67,7 @@ public sealed class HubView : UserControl
         header.Children.Add(titles);
 
         var close = Fluent.SecondaryButton("Back to browsing", (_, _) => CloseRequested?.Invoke(), glyph: "\uE72B");
+        close.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(close, 2);
         header.Children.Add(close);
 

@@ -10,7 +10,6 @@ internal static class ImportFixtures
     public static string Path(string name) =>
         System.IO.Path.Combine(AppContext.BaseDirectory, "Fixtures", name);
 
-    public static readonly byte[] TestKey = Enumerable.Range(0, 32).Select(i => (byte)i).ToArray();
 }
 
 public class SqliteDatabaseTests
@@ -185,48 +184,6 @@ public class BrowserImportReaderTests
     }
 
     [Fact]
-    public void DecryptsChromiumPasswordsWithAKey()
-    {
-        var db = SqliteDatabase.Open(ImportFixtures.Path("login.db"));
-        var rows = db.ReadTable("logins");
-        Assert.Equal(2, rows.Count);
-        var blob = Assert.Single(rows, r => r.GetString("username_value") == "alice@example.com").GetBlob("password_value");
-        Assert.NotNull(blob);
-
-        Assert.Equal("s3cret-Pässword", ChromiumPasswordCrypto.Decrypt(blob, ImportFixtures.TestKey));
-        Assert.Null(ChromiumPasswordCrypto.Decrypt(blob, new byte[32]));
-        Assert.Null(ChromiumPasswordCrypto.Decrypt(new byte[] { (byte)'v', (byte)'2', (byte)'0', 1, 2, 3 }, ImportFixtures.TestKey));
-        Assert.Null(ChromiumPasswordCrypto.Decrypt(Array.Empty<byte>(), ImportFixtures.TestKey));
-        Assert.Null(ChromiumPasswordCrypto.Decrypt(blob, null));
-
-        var entries = BrowserImportReader.ReadChromiumPasswords(ImportFixtures.Path("login.db"), ImportFixtures.TestKey, "Google Chrome");
-        var entry = Assert.Single(entries);
-        Assert.Equal("accounts.example.com", entry.Title);
-        Assert.Equal("https://accounts.example.com/login", entry.Url);
-        Assert.Equal("alice@example.com", entry.Username);
-        Assert.Equal("s3cret-Pässword", entry.Password);
-        Assert.Contains("Google Chrome", entry.Notes);
-
-        // No usable key: nothing is returned.
-        Assert.Empty(BrowserImportReader.ReadChromiumPasswords(ImportFixtures.Path("login.db"), null, "Google Chrome"));
-
-        // DPAPI key reading needs Windows.
-        var temp = new TempDirectory();
-        try
-        {
-            var state = temp.File("Local State");
-            File.WriteAllText(state, """{"os_crypt":{"encrypted_key":"RFBBUEkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}}""");
-            if (!OperatingSystem.IsWindows())
-                Assert.Null(ChromiumPasswordCrypto.GetKeyFromLocalState(state));
-            Assert.Null(ChromiumPasswordCrypto.GetKeyFromLocalState(temp.File("missing")));
-        }
-        finally
-        {
-            temp.Dispose();
-        }
-    }
-
-    [Fact]
     public void ReadsProfileDataThroughTheSelection()
     {
         var temp = new TempDirectory();
@@ -251,35 +208,13 @@ public class BrowserImportReaderTests
                 }
             };
             var profile = browser.Profiles[0];
-            var data = BrowserImportReader.Read(browser, profile, new BrowserImportSelection(Bookmarks: true, History: false, Passwords: false));
+            var data = BrowserImportReader.Read(browser, profile, new BrowserImportSelection(Bookmarks: true, History: false));
             Assert.Equal(2, data.Bookmarks.Count);
             Assert.Empty(data.History);
-            Assert.False(data.PasswordsLocked);
 
-            var onlyHistory = BrowserImportReader.Read(browser, profile, new BrowserImportSelection(false, true, false));
+            var onlyHistory = BrowserImportReader.Read(browser, profile, new BrowserImportSelection(false, true));
             Assert.Empty(onlyHistory.Bookmarks);
             Assert.Equal(2, onlyHistory.History.Count);
-
-            // Firefox saved passwords use NSS encryption and cannot be read.
-            var withPasswords = BrowserImportReader.Read(browser, profile, new BrowserImportSelection(false, false, true));
-            Assert.True(withPasswords.PasswordsLocked);
-            Assert.Empty(withPasswords.Passwords);
-
-            // Chromium profile with a Login Data file but no Local State key.
-            var chromeFolder = System.IO.Path.Combine(temp.Path, "chrome");
-            Directory.CreateDirectory(chromeFolder);
-            File.WriteAllText(System.IO.Path.Combine(chromeFolder, "Bookmarks"), "{\"roots\":{\"bookmark_bar\":{\"type\":\"url\",\"name\":\"Only\",\"url\":\"https://only.example.com/\"}}}");
-            File.Copy(ImportFixtures.Path("login.db"), System.IO.Path.Combine(chromeFolder, "Login Data"));
-            var chrome = new DetectedBrowser
-            {
-                Id = "chrome", Name = "Google Chrome", Family = BrowserFamily.Chromium,
-                LocalStatePath = System.IO.Path.Combine(temp.Path, "no-local-state"),
-                Profiles = new[] { new ImportProfile { Id = "Default", Name = "Default", Folder = chromeFolder, HasBookmarks = true, HasPasswords = true } }
-            };
-            var chromeData = BrowserImportReader.Read(chrome, chrome.Profiles[0], new BrowserImportSelection(true, false, true));
-            Assert.Single(chromeData.Bookmarks);
-            Assert.Empty(chromeData.Passwords);
-            Assert.True(chromeData.PasswordsLocked);
         }
         finally
         {
@@ -351,7 +286,6 @@ public class BrowserImportReaderTests
             var chromeBrowser = browsers.Single(b => b.Id == "chrome");
             Assert.Equal("Google Chrome", chromeBrowser.Name);
             Assert.Equal(BrowserFamily.Chromium, chromeBrowser.Family);
-            Assert.True(chromeBrowser.SupportsPasswords);
             Assert.Equal(2, chromeBrowser.Profiles.Count);
             Assert.Equal("Work", chromeBrowser.Profiles[0].Name);
             Assert.True(chromeBrowser.Profiles[0].IsDefault);
@@ -359,24 +293,19 @@ public class BrowserImportReaderTests
             Assert.False(chromeBrowser.Profiles[0].HasHistory);
             Assert.Equal("Home", chromeBrowser.Profiles[1].Name);
             Assert.True(chromeBrowser.Profiles[1].HasHistory);
-            Assert.True(chromeBrowser.Profiles[1].HasPasswords);
             Assert.Equal(chromeDefault, chromeBrowser.Profiles[0].Folder);
-            Assert.Equal(System.IO.Path.Combine(chrome, "Local State"), chromeBrowser.LocalStatePath);
             Assert.DoesNotContain(chromeBrowser.Profiles, p => p.Folder.Contains("Guest Profile", StringComparison.Ordinal));
 
             var edge = browsers.Single(b => b.Id == "edge");
             Assert.Equal("Microsoft Edge", edge.Name);
             Assert.Single(edge.Profiles);
-            Assert.True(edge.Profiles[0].HasPasswords);
 
             var firefox = browsers.Single(b => b.Id == "firefox");
             Assert.Equal(BrowserFamily.Firefox, firefox.Family);
-            Assert.False(firefox.SupportsPasswords);
             Assert.Equal(2, firefox.Profiles.Count);
             Assert.Equal("default-release", firefox.Profiles[0].Name);
             Assert.True(firefox.Profiles[0].IsDefault);
             Assert.True(firefox.Profiles[0].HasBookmarks);
-            Assert.False(firefox.Profiles[0].HasPasswords);
             Assert.Equal("dev-edition", firefox.Profiles[1].Name);
             Assert.False(firefox.Profiles[1].IsDefault);
 
@@ -474,41 +403,6 @@ public class ImportStoreTests : IDisposable
         Assert.DoesNotContain(store.Entries, h => h.Url == "https://page19.example.com/");
     }
 
-    [Fact]
-    public async Task ImportsPasswordsIntoAnUnlockedVault()
-    {
-        var vault = new PasswordVault(_temp.File("passwords.vault"), TestData.FastIterations);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => vault.ImportAsync(new[]
-        {
-            new PasswordEntry { Url = "https://example.com/", Username = "a", Password = "secret" }
-        }));
-
-        await vault.CreateAsync("master-password-123");
-        await vault.SaveAsync(new PasswordEntry { Title = "Existing", Url = "https://existing.example.com/", Username = "me", Password = "old" });
-
-        var added = await vault.ImportAsync(new[]
-        {
-            new PasswordEntry { Title = "Dup", Url = "https://existing.example.com/other", Username = "me", Password = "new" },
-            new PasswordEntry { Title = "", Url = "https://example.com/login", Username = "alice", Password = "secret-1", Notes = "Imported from Chrome" },
-            new PasswordEntry { Title = "Same login again", Url = "https://example.com/", Username = "alice", Password = "secret-2" },
-            new PasswordEntry { Title = "No password", Url = "https://nopass.example.com/", Username = "bob", Password = "" },
-            new PasswordEntry { Title = "Bad", Url = "javascript:alert(1)", Username = "bob", Password = "x" }
-        });
-        Assert.Equal(1, added);
-
-        var all = vault.GetAll();
-        Assert.Equal(2, all.Count);
-        var imported = all.Single(e => e.Username == "alice");
-        Assert.Equal("example.com", imported.Title);
-        Assert.Equal("secret-1", imported.Password);
-        Assert.Equal("Imported from Chrome", imported.Notes);
-        Assert.Contains(all, e => e.Password == "old");
-
-        // A new vault instance reads the imported login back.
-        var reopened = new PasswordVault(_temp.File("passwords.vault"), TestData.FastIterations);
-        Assert.Equal(VaultUnlockResult.Success, await reopened.UnlockAsync("master-password-123"));
-        Assert.Equal(2, reopened.GetAll().Count);
-    }
 }
 
 public class PageFrameSettingsTests : IDisposable

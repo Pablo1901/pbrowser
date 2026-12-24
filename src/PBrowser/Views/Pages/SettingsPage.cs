@@ -136,6 +136,7 @@ public sealed class SettingsPage : UserControl
         _sidebarPositionCombo = Fluent.ComboBox(new[] { "Left", "Right" }, settings.SidebarPosition, 160);
         _accentModeCombo = Fluent.ComboBox(new[] { "System", "Custom" }, settings.UseSystemAccentColor ? "System" : "Custom", 160);
         _accentColorBox = Fluent.TextBox("#0078D4", settings.AccentColor, 14);
+        _accentColorBox.Width = 160;
         _accentColorBox.IsEnabled = !settings.UseSystemAccentColor;
         _colorPicker = new ColorPicker
         {
@@ -172,9 +173,9 @@ public sealed class SettingsPage : UserControl
         }
 
         var groupName = "pb-settings-" + Guid.NewGuid().ToString("N");
-        _startupNewTabRadio = new RadioButton { GroupName = groupName, Content = StartupContent("Open the New Tab page", "Start with the search box, quick links, and recent history.") };
-        _startupContinueRadio = new RadioButton { GroupName = groupName, Content = StartupContent("Continue where you left off", "Reopen the web pages from normal windows. Private windows are never restored.") };
-        _startupOpenPageRadio = new RadioButton { GroupName = groupName, Content = StartupContent("Open a specific page", "Open one web address each time PBrowser starts.") };
+        _startupNewTabRadio = OptionRadio(groupName, "Open the New Tab page", "Start with the search box, quick links, and recent history.");
+        _startupContinueRadio = OptionRadio(groupName, "Continue where you left off", "Reopen the web pages from normal windows. Private windows are never restored.");
+        _startupOpenPageRadio = OptionRadio(groupName, "Open a specific page", "Open one web address each time PBrowser starts.");
         _startupUrlBox = Fluent.TextBox("https://example.com");
         _startupUrlBox.MaxLength = BrowserSettings.MaxStartupUrlLength;
 
@@ -478,12 +479,25 @@ public sealed class SettingsPage : UserControl
         VerticalAlignment = VerticalAlignment.Center
     };
 
-    private static StackPanel StartupContent(string title, string description)
+    /// <summary>A full-width radio row with its circle and two-line label centered as one block.</summary>
+    private static RadioButton OptionRadio(string groupName, string title, string description)
     {
-        var panel = new StackPanel { Spacing = 2 };
-        panel.Children.Add(Fluent.Text(title, 14, FontWeights.SemiBold, Palette.TextPrimary));
-        panel.Children.Add(Fluent.Caption(description, wrap: true));
-        return panel;
+        var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        text.Children.Add(Fluent.Strong(title, 14, Palette.TextPrimary));
+        text.Children.Add(Fluent.Caption(description, wrap: true));
+
+        return new RadioButton
+        {
+            Content = text,
+            GroupName = groupName,
+            Tag = title,
+            MinWidth = 0,
+            Margin = new Thickness(16, 0, 16, 0),
+            Padding = new Thickness(8, 12, 0, 12),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            VerticalContentAlignment = VerticalAlignment.Center
+        };
     }
 
     // ------------------------------------------------------------------
@@ -798,8 +812,8 @@ public sealed class SettingsPage : UserControl
         header.Children.Add(profileCombo);
         panel.Children.Add(header);
 
-        var bookmarksCheck = new CheckBox { Content = "Bookmarks and favorites", MinWidth = 0 };
-        var historyCheck = new CheckBox { Content = "Browsing history", MinWidth = 0 };
+        var bookmarksCheck = new CheckBox { Content = "Bookmarks and favorites", MinWidth = 0, VerticalAlignment = VerticalAlignment.Center };
+        var historyCheck = new CheckBox { Content = "Browsing history", MinWidth = 0, VerticalAlignment = VerticalAlignment.Center };
         var checks = new StackPanel { Spacing = 2 };
         checks.Children.Add(bookmarksCheck);
         checks.Children.Add(historyCheck);
@@ -856,7 +870,7 @@ public sealed class SettingsPage : UserControl
         resultText.Visibility = Visibility.Collapsed;
         try
         {
-            var selection = new BrowserImportSelection(wantBookmarks, wantHistory, false);
+            var selection = new BrowserImportSelection(wantBookmarks, wantHistory);
             var data = await Task.Run(() => BrowserImportReader.Read(browser, profile, selection));
             var parts = new List<string>();
             var bookmarksAdded = 0;
@@ -978,21 +992,9 @@ public sealed class SettingsPage : UserControl
         for (var i = 0; i < engines.Count; i++)
         {
             var engine = engines[i];
-            var text = new StackPanel { Spacing = 1 };
-            text.Children.Add(Fluent.Strong(engine.Name, 14, Palette.TextPrimary));
-            text.Children.Add(Fluent.Caption(UrlHelper.GetDisplayHost(engine.SearchUrlTemplate)));
-
-            var radio = new RadioButton
-            {
-                Content = text,
-                GroupName = groupName,
-                Tag = engine.Name,
-                MinWidth = 0,
-                Padding = new Thickness(6, 10, 6, 10),
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Left
-            };
             var engineName = engine.Name;
+            var radio = OptionRadio(groupName, engine.Name, UrlHelper.GetDisplayHost(engine.SearchUrlTemplate));
+            radio.Tag = engine.Name;
             radio.Checked += async (_, _) =>
             {
                 if (_loading)
@@ -1004,7 +1006,7 @@ public sealed class SettingsPage : UserControl
             if (i < engines.Count - 1)
                 body.Children.Add(Fluent.Divider());
         }
-        panel.Children.Add(Fluent.Card(body, padding: 4, radius: 10));
+        panel.Children.Add(Fluent.Card(body, padding: 0, radius: 10));
         panel.Children.Add(Fluent.Caption("Search suggestions from history and bookmarks are shown in the address bar for every engine.", wrap: true));
         return panel;
     }
@@ -1019,26 +1021,15 @@ public sealed class SettingsPage : UserControl
         panel.Children.Add(Header("On startup", "Choose what PBrowser opens when it starts."));
 
         panel.Children.Add(Group("When PBrowser starts",
-            StartupRow(_startupNewTabRadio),
-            StartupRow(_startupContinueRadio),
-            StartupRow(_startupOpenPageRadio)));
+            _startupNewTabRadio,
+            _startupContinueRadio,
+            _startupOpenPageRadio));
 
         var urlRow = Row("Page address", "Enter a full web address, for example https://example.com.", _startupUrlBox);
         _startupUrlBox.Width = 320;
         panel.Children.Add(Group("", urlRow));
         panel.Children.Add(Fluent.Caption("A web address passed on the command line still opens in the first tab. Private windows always start on the New Tab page and are never restored.", wrap: true));
         return panel;
-    }
-
-    private static Grid StartupRow(RadioButton radio)
-    {
-        radio.MinWidth = 0;
-        radio.Padding = new Thickness(8, 10, 8, 10);
-        radio.HorizontalAlignment = HorizontalAlignment.Stretch;
-        radio.HorizontalContentAlignment = HorizontalAlignment.Left;
-        var grid = new Grid();
-        grid.Children.Add(radio);
-        return grid;
     }
 
     // ------------------------------------------------------------------
