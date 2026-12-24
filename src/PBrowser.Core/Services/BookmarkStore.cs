@@ -118,6 +118,26 @@ public sealed class BookmarkStore
         }
     }
 
+    public async Task<int> RemoveManyAsync(IEnumerable<string> ids)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        var keys = new HashSet<string>(ids, StringComparer.Ordinal);
+        if (keys.Count == 0)
+            return 0;
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            var removed = _items.RemoveAll(b => keys.Contains(b.Id));
+            if (removed > 0)
+                await PersistAsync().ConfigureAwait(false);
+            return removed;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     public async Task<bool> RemoveByUrlAsync(string? url)
     {
         var key = UrlHelper.NormalizeForCompare(url);

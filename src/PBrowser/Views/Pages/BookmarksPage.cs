@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.ApplicationModel.DataTransfer;
@@ -16,16 +17,49 @@ public sealed class BookmarksPage : UserControl
     private readonly TextBox _searchBox;
     private readonly StackPanel _listPanel = new() { Spacing = 6 };
     private readonly TextBlock _countText = Fluent.Caption("");
+    private readonly CheckBox _selectAllBox;
+    private readonly Button _deleteSelectedButton;
+    private readonly HashSet<string> _selectedIds = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CheckBox> _rowCheckBoxes = new(StringComparer.Ordinal);
+    private readonly List<Border> _rowCards = new();
+    private readonly List<BookmarkEntry> _displayed = new();
+    private readonly Canvas _dropCanvas = new() { IsHitTestVisible = false };
+    private readonly Border _dropIndicator;
     private string? _listSignature;
+    private bool _updatingSelection;
+    private int _dropIndex = -1;
+    private double _dropLineY = double.NaN;
 
     public BookmarksPage(HubContext context)
     {
         _context = context;
         _searchBox = Fluent.TextBox("Search bookmarks");
-        _searchBox.Width = 300;
+        _searchBox.Width = 240;
         _searchBox.HorizontalAlignment = HorizontalAlignment.Left;
         _searchBox.VerticalAlignment = VerticalAlignment.Center;
-        _searchBox.TextChanged += (_, _) => RefreshList();
+        _searchBox.TextChanged += (_, _) =>
+        {
+            _selectedIds.Clear();
+            RefreshList();
+        };
+        _selectAllBox = new CheckBox
+        {
+            Content = "Select all",
+            MinWidth = 0,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsEnabled = false
+        };
+        _selectAllBox.Click += (_, _) => ToggleSelectAll();
+        _deleteSelectedButton = Fluent.SecondaryButton("Delete selected", async (_, _) => await DeleteSelectedAsync(), glyph: "\uE74D", danger: true);
+        _deleteSelectedButton.VerticalAlignment = VerticalAlignment.Center;
+        _deleteSelectedButton.IsEnabled = false;
+        _dropIndicator = new Border
+        {
+            Height = 3,
+            Background = Palette.Accent,
+            CornerRadius = new CornerRadius(2),
+            Visibility = Visibility.Collapsed
+        };
         Content = Build();
         Refresh();
     }
@@ -41,6 +75,8 @@ public sealed class BookmarksPage : UserControl
         toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         toolbar.Children.Add(_searchBox);
 
@@ -48,9 +84,15 @@ public sealed class BookmarksPage : UserControl
         Grid.SetColumn(_countText, 2);
         toolbar.Children.Add(_countText);
 
+        Grid.SetColumn(_selectAllBox, 3);
+        toolbar.Children.Add(_selectAllBox);
+
+        Grid.SetColumn(_deleteSelectedButton, 4);
+        toolbar.Children.Add(_deleteSelectedButton);
+
         var addButton = Fluent.PrimaryButton("Add bookmark", async (_, _) => await ShowBookmarkDialogAsync(null), glyph: "\uE710");
         addButton.VerticalAlignment = VerticalAlignment.Center;
-        Grid.SetColumn(addButton, 3);
+        Grid.SetColumn(addButton, 5);
         toolbar.Children.Add(addButton);
 
         Grid.SetRow(toolbar, 0);
@@ -62,10 +104,34 @@ public sealed class BookmarksPage : UserControl
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             VerticalScrollMode = ScrollMode.Auto
         };
-        _listPanel.Margin = new Thickness(32, 0, 32, 32);
-        _listPanel.MaxWidth = 1040;
+        var listHost = new Grid
+        {
+            Margin = new Thickness(32, 0, 32, 32),
+            MaxWidth = 1040,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent)
+        };
+        listHost.AllowDrop = true;
         _listPanel.HorizontalAlignment = HorizontalAlignment.Stretch;
-        scroll.Content = _listPanel;
+        listHost.Children.Add(_listPanel);
+        _dropCanvas.Children.Add(_dropIndicator);
+        listHost.Children.Add(_dropCanvas);
+        listHost.DragOver += (_, e) =>
+        {
+            e.AcceptedOperation = DataPackageOperation.Move;
+            e.DragUIOverride.IsGlyphVisible = false;
+            e.DragUIOverride.Caption = "Move";
+            e.Handled = true;
+            UpdateDropIndicator(e);
+        };
+        listHost.DragLeave += (_, _) => HideDropIndicator();
+        listHost.Drop += async (_, e) =>
+        {
+            var index = _dropIndex;
+            HideDropIndicator();
+            await HandleDropAsync(e, index);
+        };
+        scroll.Content = listHost;
         Grid.SetRow(scroll, 1);
         root.Children.Add(scroll);
         return root;
@@ -79,18 +145,30 @@ public sealed class BookmarksPage : UserControl
     private void RefreshList()
     {
         var query = _searchBox.Text;
-        var items = _context.Services.Bookmarks.Search(query);
+        var items = _context.Services.Bookmarks.Search(query).ToList();
         var total = _context.Services.Bookmarks.Count;
         var countText = total == 0 ? "" : items.Count == total ? $"{total} bookmark{(total == 1 ? "" : "s")}" : $"{items.Count} of {total}";
         if (_countText.Text != countText)
             _countText.Text = countText;
+
+        var displayedIds = new HashSet<string>(items.Select(b => b.Id), StringComparer.Ordinal);
+        _selectedIds.RemoveWhere(id => !displayedIds.Contains(id));
+        _displayed.Clear();
+        _displayed.AddRange(items);
+
         var signature = query + "\u001f" + total + "\u001f" + string.Join("\u001e",
             items.Select(b => b.Id + "\u001f" + b.Title + "\u001f" + b.Url));
         if (string.Equals(signature, _listSignature, StringComparison.Ordinal))
+        {
+            UpdateSelectionUi();
             return;
+        }
         _listSignature = signature;
 
+        HideDropIndicator();
         _listPanel.Children.Clear();
+        _rowCards.Clear();
+        _rowCheckBoxes.Clear();
         if (items.Count == 0)
         {
             if (total == 0)
@@ -107,24 +185,119 @@ public sealed class BookmarksPage : UserControl
                 var clear = Fluent.SecondaryButton("Clear search", (_, _) => _searchBox.Text = "");
                 _listPanel.Children.Add(Fluent.EmptyState("\uE721", "No matching bookmarks", "Try a different title or web address.", clear));
             }
+            UpdateSelectionUi();
             return;
         }
 
         foreach (var bookmark in items)
-            _listPanel.Children.Add(CreateRow(bookmark));
+        {
+            var row = CreateRow(bookmark);
+            _rowCards.Add(row);
+            _listPanel.Children.Add(row);
+        }
+        UpdateSelectionUi();
+    }
+
+    private void ToggleSelectAll()
+    {
+        if (_updatingSelection)
+            return;
+        var allSelected = _displayed.Count > 0 && _displayed.All(b => _selectedIds.Contains(b.Id));
+        if (allSelected)
+            _selectedIds.Clear();
+        else
+            foreach (var bookmark in _displayed)
+                _selectedIds.Add(bookmark.Id);
+        UpdateSelectionUi();
+    }
+
+    private void SetBookmarkSelected(string id, bool selected)
+    {
+        if (_updatingSelection)
+            return;
+        if (selected)
+            _selectedIds.Add(id);
+        else
+            _selectedIds.Remove(id);
+        UpdateSelectionUi();
+    }
+
+    private void UpdateSelectionUi()
+    {
+        _updatingSelection = true;
+        try
+        {
+            var total = _displayed.Count;
+            var selectedCount = _displayed.Count(b => _selectedIds.Contains(b.Id));
+            _selectAllBox.IsEnabled = total > 0;
+            if (total == 0 || selectedCount == 0)
+                _selectAllBox.IsChecked = false;
+            else if (selectedCount >= total)
+                _selectAllBox.IsChecked = true;
+            else
+                _selectAllBox.IsChecked = null;
+
+            foreach (var pair in _rowCheckBoxes)
+            {
+                var desired = _selectedIds.Contains(pair.Key);
+                if ((pair.Value.IsChecked ?? false) != desired)
+                    pair.Value.IsChecked = desired;
+            }
+        }
+        finally
+        {
+            _updatingSelection = false;
+        }
+        _deleteSelectedButton.IsEnabled = _selectedIds.Count > 0;
+    }
+
+    private async Task DeleteSelectedAsync()
+    {
+        if (_selectedIds.Count == 0)
+            return;
+        var ids = _selectedIds.ToList();
+        try
+        {
+            var removed = await _context.Services.Bookmarks.RemoveManyAsync(ids);
+            _selectedIds.Clear();
+            if (removed > 0)
+            {
+                _context.Notify($"{removed} bookmark{(removed == 1 ? "" : "s")} deleted", NoticeKind.Informational);
+            }
+            Refresh();
+        }
+        catch (Exception ex)
+        {
+            _context.Notify("Could not delete bookmarks: " + ex.Message, NoticeKind.Error);
+        }
     }
 
     private Border CreateRow(BookmarkEntry bookmark)
     {
-        var row = new Grid { ColumnSpacing = 10 };
+        var row = new Grid { ColumnSpacing = 8 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+        var select = new CheckBox
+        {
+            IsChecked = _selectedIds.Contains(bookmark.Id),
+            MinWidth = 0,
+            Padding = new Thickness(0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        ToolTipService.SetToolTip(select, "Select bookmark");
+        select.Checked += (_, _) => SetBookmarkSelected(bookmark.Id, true);
+        select.Unchecked += (_, _) => SetBookmarkSelected(bookmark.Id, false);
+        _rowCheckBoxes[bookmark.Id] = select;
+        Grid.SetColumn(select, 0);
+        row.Children.Add(select);
+
         var tile = new FaviconView(36);
         tile.SetSite(bookmark.Title, bookmark.Url);
-        Grid.SetColumn(tile, 0);
+        Grid.SetColumn(tile, 1);
         row.Children.Add(tile);
 
         var text = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
@@ -147,11 +320,11 @@ public sealed class BookmarksPage : UserControl
         };
         ToolTipService.SetToolTip(open, "Open " + bookmark.Url);
         open.Click += (_, _) => _context.NavigateInCurrentTab(bookmark.Url);
-        Grid.SetColumn(open, 1);
+        Grid.SetColumn(open, 2);
         row.Children.Add(open);
 
         var edit = Fluent.IconButton("\uE70F", "Edit bookmark", async (_, _) => await ShowBookmarkDialogAsync(bookmark), 14, 32, 32);
-        Grid.SetColumn(edit, 2);
+        Grid.SetColumn(edit, 3);
         row.Children.Add(edit);
 
         var delete = Fluent.IconButton("\uE74D", "Delete bookmark", async (_, _) =>
@@ -159,6 +332,7 @@ public sealed class BookmarksPage : UserControl
             try
             {
                 await _context.Services.Bookmarks.RemoveAsync(bookmark.Id);
+                _selectedIds.Remove(bookmark.Id);
                 _context.Notify("Bookmark deleted", NoticeKind.Informational);
                 Refresh();
             }
@@ -167,50 +341,36 @@ public sealed class BookmarksPage : UserControl
                 _context.Notify("Could not delete bookmark: " + ex.Message, NoticeKind.Error);
             }
         }, 14, 32, 32);
-        Grid.SetColumn(delete, 3);
+        Grid.SetColumn(delete, 4);
         row.Children.Add(delete);
 
         var card = Fluent.Card(row, padding: 10);
         card.CanDrag = true;
         card.AllowDrop = true;
-        card.DragStarting += (sender, e) =>
+        card.DragStarting += (_, e) =>
         {
             e.Data.SetText(bookmark.Id);
             e.Data.RequestedOperation = DataPackageOperation.Move;
         };
-        card.DragOver += (sender, e) =>
+        card.DropCompleted += (_, _) => HideDropIndicator();
+        card.DragOver += (_, e) =>
         {
-            e.AcceptedOperation = DataPackageOperation.Move | DataPackageOperation.Copy;
+            e.AcceptedOperation = DataPackageOperation.Move;
+            e.DragUIOverride.IsGlyphVisible = false;
+            e.DragUIOverride.Caption = "Move";
             e.Handled = true;
+            UpdateDropIndicator(e);
         };
-        card.Drop += async (sender, e) =>
+        card.Drop += async (_, e) =>
         {
-            e.Handled = true;
-            try
-            {
-                if (!e.DataView.Contains(StandardDataFormats.Text))
-                    return;
-                var text = (await e.DataView.GetTextAsync())?.Trim() ?? "";
-                if (text.Length == 0 || text == bookmark.Id)
-                    return;
-                var dragged = _context.Services.Bookmarks.FindById(text);
-                if (dragged is null)
-                    return;
-                var items = _context.Services.Bookmarks.Items.ToList();
-                var fromIndex = items.FindIndex(b => b.Id == text);
-                var toIndex = items.FindIndex(b => b.Id == bookmark.Id);
-                if (fromIndex < 0 || toIndex < 0 || fromIndex == toIndex)
-                    return;
-                if (fromIndex < toIndex)
-                    toIndex--;
-                await _context.Services.Bookmarks.MoveAsync(text, toIndex);
-                Refresh();
-            }
-            catch { }
+            var index = _dropIndex;
+            HideDropIndicator();
+            await HandleDropAsync(e, index);
         };
 
         // WinUI 3 does not start a drag on a container that holds buttons through
-        // CanDrag alone, so start it manually once the pointer moves.
+        // CanDrag alone, so start it manually once the pointer moves. The
+        // checkbox and the edit/delete buttons keep their own clicks.
         var cardDragAnchor = new Windows.Foundation.Point();
         var cardDragStarted = false;
         PointerEventHandler? cardMoved = null;
@@ -242,6 +402,12 @@ public sealed class BookmarksPage : UserControl
             var point = e.GetCurrentPoint(card);
             if (!point.Properties.IsLeftButtonPressed)
                 return;
+            var source = e.OriginalSource as DependencyObject;
+            if (FindAncestor<CheckBox>(source, card) is not null)
+                return;
+            var button = FindAncestor<ButtonBase>(source, card);
+            if (button is not null && !ReferenceEquals(button, open))
+                return;
             cardDragAnchor = point.Position;
             cardDragStarted = false;
             if (cardMoved is not null)
@@ -258,6 +424,120 @@ public sealed class BookmarksPage : UserControl
         };
 
         return card;
+    }
+
+    private static T? FindAncestor<T>(DependencyObject? current, DependencyObject stop) where T : DependencyObject
+    {
+        while (current is not null && !ReferenceEquals(current, stop))
+        {
+            if (current is T match)
+                return match;
+            try
+            {
+                current = VisualTreeHelper.GetParent(current);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private void UpdateDropIndicator(DragEventArgs e)
+    {
+        if (_rowCards.Count == 0)
+        {
+            HideDropIndicator();
+            return;
+        }
+        var pos = e.GetPosition(_dropCanvas);
+        var index = _rowCards.Count;
+        var lineY = 0.0;
+        var found = false;
+        for (var i = 0; i < _rowCards.Count; i++)
+        {
+            var card = _rowCards[i];
+            if (card.Visibility != Visibility.Visible)
+                continue;
+            var bounds = card.TransformToVisual(_dropCanvas).TransformBounds(
+                new Windows.Foundation.Rect(0, 0, card.ActualWidth, card.ActualHeight));
+            if (pos.Y < bounds.Y + bounds.Height / 2.0)
+            {
+                index = i;
+                lineY = bounds.Y;
+                found = true;
+                break;
+            }
+            lineY = bounds.Y + bounds.Height;
+        }
+        if (!found && index == 0)
+            lineY = 0;
+        _dropIndex = index;
+        _dropIndicator.Width = Math.Max(0, _dropCanvas.ActualWidth);
+        Canvas.SetLeft(_dropIndicator, 0);
+        if (double.IsNaN(_dropLineY) || Math.Abs(_dropLineY - lineY) > 0.1)
+        {
+            _dropLineY = lineY;
+            Canvas.SetTop(_dropIndicator, Math.Max(0, lineY - _dropIndicator.Height / 2.0));
+        }
+        if (_dropIndicator.Visibility != Visibility.Visible)
+            _dropIndicator.Visibility = Visibility.Visible;
+    }
+
+    private void HideDropIndicator()
+    {
+        _dropIndex = -1;
+        _dropLineY = double.NaN;
+        if (_dropIndicator.Visibility != Visibility.Collapsed)
+            _dropIndicator.Visibility = Visibility.Collapsed;
+    }
+
+    private async Task HandleDropAsync(DragEventArgs e, int dropIndex)
+    {
+        e.Handled = true;
+        try
+        {
+            if (!e.DataView.Contains(StandardDataFormats.Text))
+                return;
+            var text = (await e.DataView.GetTextAsync())?.Trim() ?? "";
+            if (text.Length == 0)
+                return;
+            var all = _context.Services.Bookmarks.Items.ToList();
+            var fromIndex = all.FindIndex(b => b.Id == text);
+            if (fromIndex < 0)
+                return;
+
+            int toIndex;
+            if (dropIndex < 0 || dropIndex >= _displayed.Count)
+            {
+                if (_displayed.Count > 0)
+                {
+                    var lastIndex = all.FindIndex(b => b.Id == _displayed[^1].Id);
+                    toIndex = lastIndex >= 0 ? lastIndex + 1 : all.Count;
+                }
+                else
+                {
+                    toIndex = all.Count;
+                }
+            }
+            else
+            {
+                var targetIndex = all.FindIndex(b => b.Id == _displayed[dropIndex].Id);
+                toIndex = targetIndex >= 0 ? targetIndex : all.Count;
+            }
+            if (fromIndex < toIndex)
+                toIndex--;
+            toIndex = Math.Clamp(toIndex, 0, Math.Max(0, all.Count - 1));
+            if (toIndex == fromIndex)
+                return;
+            await _context.Services.Bookmarks.MoveAsync(text, toIndex);
+            Refresh();
+        }
+        catch
+        {
+            // Ignore malformed drops.
+        }
     }
 
     private async Task ShowBookmarkDialogAsync(BookmarkEntry? existing)

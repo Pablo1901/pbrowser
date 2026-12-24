@@ -202,6 +202,9 @@ public sealed class BrowserSettings
     public const string DefaultStartupBehavior = StartupNewTab;
     public const int MaxStartupUrlLength = 2048;
 
+    public const string DefaultTrackingPreventionLevel = "Balanced";
+    public const string DefaultScrollBarStyle = "Default";
+
     public string Theme { get; set; } = DefaultTheme;
     // Accent color: when UseSystemAccentColor is true, PBrowser follows the
     // Windows accent colour. Otherwise AccentColor holds a custom hex colour.
@@ -261,6 +264,34 @@ public sealed class BrowserSettings
     // Flags
     public bool ForceDarkMode { get; set; }
     public bool DisableHardwareAcceleration { get; set; }
+
+    // WebView2 page settings flags (defaults match PBrowser's previous
+    // hard-coded engine settings and the WebView2 runtime defaults).
+    public bool BrowserAcceleratorKeysEnabled { get; set; }
+    public bool DefaultContextMenusEnabled { get; set; } = true;
+    public bool ScriptDialogsEnabled { get; set; } = true;
+    public bool DevToolsEnabled { get; set; } = true;
+    public bool HostObjectsAllowed { get; set; } = true;
+    public bool BuiltInErrorPageEnabled { get; set; } = true;
+    public bool GeneralAutofillEnabled { get; set; } = true;
+    public bool PasswordAutosaveEnabled { get; set; }
+    public bool PinchZoomEnabled { get; set; } = true;
+    public bool ReputationCheckingRequired { get; set; } = true;
+    public bool ScriptEnabled { get; set; } = true;
+    public bool StatusBarEnabled { get; set; } = true;
+    public bool SwipeNavigationEnabled { get; set; } = true;
+    public bool WebMessageEnabled { get; set; } = true;
+    public bool ZoomControlEnabled { get; set; } = true;
+    public bool NonClientRegionSupportEnabled { get; set; }
+
+    // WebView2 profile and environment flags.
+    public bool ServiceWorkerWebViewApisEnabled { get; set; }
+    public string TrackingPreventionLevel { get; set; } = DefaultTrackingPreventionLevel;
+    public string ScrollBarStyle { get; set; } = DefaultScrollBarStyle;
+    public bool BrowserExtensionsEnabled { get; set; } = true;
+    public bool TrackingPreventionEnabled { get; set; } = true;
+    public bool SingleSignOnEnabled { get; set; }
+    public bool CustomCrashReportingEnabled { get; set; }
 
     // Per-site zoom: site key (host without www.) -> zoom factor
     public Dictionary<string, double> SiteZoomLevels { get; set; } = new();

@@ -26,6 +26,7 @@ public sealed partial class MainWindow
     private FrameworkElement? _extensionsPlacement;
     private ExtensionPinTarget _extensionsTarget;
     private ExtensionPopupWindow? _extensionPopupWindow;
+    private DownloadsPopupWindow? _downloadsPopupWindow;
 
     private enum ExtensionPinTarget
     {
@@ -97,7 +98,7 @@ public sealed partial class MainWindow
 
     private void ApplyChromeCustomization()
     {
-        if (_rail is null || _toolbarItemsPanel is null)
+        if (_rail is null || _toolbarItemsPanel is null || _toolbarRightItemsPanel is null)
             return;
 
         ApplySidebarSide();
@@ -111,10 +112,11 @@ public sealed partial class MainWindow
 
     private void RebuildToolbarItems()
     {
-        if (_toolbarItemsPanel is null)
+        if (_toolbarItemsPanel is null || _toolbarRightItemsPanel is null)
             return;
 
         _toolbarItemsPanel.Children.Clear();
+        _toolbarRightItemsPanel.Children.Clear();
         _homeButton = null;
         _extensionsToolbarButton = null;
 
@@ -140,6 +142,10 @@ public sealed partial class MainWindow
             {
                 button = Fluent.ToolbarButton(meta.Value.Glyph, meta.Value.Tooltip, (_, _) => OpenSettingsTab());
             }
+            else if (id == BrowserItemIds.Downloads)
+            {
+                button = CreateDownloadsToolbarButton(meta.Value.Glyph, meta.Value.Tooltip);
+            }
             else if (meta.Value.Section is HubSection section)
             {
                 button = Fluent.ToolbarButton(meta.Value.Glyph, meta.Value.Tooltip, (_, _) => OpenHub(section));
@@ -148,13 +154,16 @@ public sealed partial class MainWindow
             {
                 continue;
             }
-            _toolbarItemsPanel.Children.Add(button);
+            if (id == BrowserItemIds.Home)
+                _toolbarItemsPanel.Children.Add(button);
+            else
+                _toolbarRightItemsPanel.Children.Add(button);
         }
 
         if (settings.PinnedToolbarExtensions is not null)
         {
             foreach (var extensionId in settings.PinnedToolbarExtensions)
-                _toolbarItemsPanel.Children.Add(CreatePinnedExtensionToolbarButton(extensionId));
+                _toolbarRightItemsPanel.Children.Add(CreatePinnedExtensionToolbarButton(extensionId));
         }
     }
 
@@ -214,6 +223,10 @@ public sealed partial class MainWindow
             {
                 _extensionsRailButton = CreateExtensionsRailButton();
                 items.Children.Add(_extensionsRailButton);
+            }
+            else if (id == BrowserItemIds.Downloads)
+            {
+                items.Children.Add(CreateDownloadsRailButton(meta.Value.Glyph, meta.Value.Tooltip));
             }
             else if (meta.Value.Section is HubSection section)
             {
@@ -330,6 +343,28 @@ public sealed partial class MainWindow
         {
             if (button is not null)
                 ShowExtensionsPanel(ExtensionPinTarget.Sidebar, button);
+        });
+        return button;
+    }
+
+    private Button CreateDownloadsToolbarButton(string glyph, string tooltip)
+    {
+        Button? button = null;
+        button = Fluent.ToolbarButton(glyph, tooltip, (_, _) =>
+        {
+            if (button is not null)
+                OpenDownloadsPopup(button);
+        });
+        return button;
+    }
+
+    private Button CreateDownloadsRailButton(string glyph, string tooltip)
+    {
+        Button? button = null;
+        button = CreateRailButton(glyph, tooltip, () =>
+        {
+            if (button is not null)
+                OpenDownloadsPopup(button);
         });
         return button;
     }
@@ -769,7 +804,7 @@ public sealed partial class MainWindow
         try
         {
             var scale = _root.XamlRoot?.RasterizationScale ?? 1.0;
-            var anchorRect = GetExtensionAnchorScreenRect(anchor);
+            var anchorRect = GetPopupAnchorScreenRect(anchor);
             var popup = new ExtensionPopupWindow(_services, extensionId, url, anchorRect, scale,
                 link => OpenNewTab(link, background: false));
             _extensionPopupWindow = popup;
@@ -797,7 +832,48 @@ public sealed partial class MainWindow
         }
     }
 
-    private RectInt32 GetExtensionAnchorScreenRect(FrameworkElement element)
+    /// <summary>Opens the recent downloads window below the pinned button.</summary>
+    private void OpenDownloadsPopup(FrameworkElement anchor)
+    {
+        if (_isClosing || _root.XamlRoot is null)
+            return;
+        CloseDownloadsPopup();
+        try
+        {
+            var scale = _root.XamlRoot?.RasterizationScale ?? 1.0;
+            var anchorRect = GetPopupAnchorScreenRect(anchor);
+            var popup = new DownloadsPopupWindow(
+                _services,
+                anchorRect,
+                scale,
+                _root.ActualTheme,
+                () => OpenHub(HubSection.Downloads),
+                (message, kind) => ShowNotice(message, kind));
+            _downloadsPopupWindow = popup;
+            popup.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_downloadsPopupWindow, popup))
+                    _downloadsPopupWindow = null;
+            };
+            popup.Activate();
+        }
+        catch (Exception ex)
+        {
+            ShowNotice("Could not open the downloads window: " + ex.Message, NoticeKind.Error);
+        }
+    }
+
+    private void CloseDownloadsPopup()
+    {
+        var popup = _downloadsPopupWindow;
+        _downloadsPopupWindow = null;
+        if (popup is not null)
+        {
+            try { popup.Close(); } catch { }
+        }
+    }
+
+    private RectInt32 GetPopupAnchorScreenRect(FrameworkElement element)
     {
         var scale = _root.XamlRoot?.RasterizationScale ?? 1.0;
         var bounds = element.TransformToVisual(_root).TransformBounds(

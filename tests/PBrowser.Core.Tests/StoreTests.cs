@@ -204,6 +204,13 @@ public class DownloadAndSettingsStoreTests : IDisposable
         settings.SearchEngine = "duckduckgo";
         settings.ShowBookmarksBar = true;
         settings.AutoUpdateChromium = false;
+        settings.BrowserAcceleratorKeysEnabled = true;
+        settings.PasswordAutosaveEnabled = true;
+        settings.NonClientRegionSupportEnabled = true;
+        settings.TrackingPreventionLevel = "strict";
+        settings.ScrollBarStyle = "fluentoverlay";
+        settings.BrowserExtensionsEnabled = false;
+        settings.CustomCrashReportingEnabled = true;
         await store.SaveAsync(settings);
 
         var reloaded = new SettingsStore(path);
@@ -212,6 +219,15 @@ public class DownloadAndSettingsStoreTests : IDisposable
         Assert.True(reloaded.Current.ShowBookmarksBar);
         Assert.False(reloaded.Current.AutoUpdateChromium);
         Assert.True(reloaded.Current.UseMica);
+        Assert.True(reloaded.Current.BrowserAcceleratorKeysEnabled);
+        Assert.True(reloaded.Current.PasswordAutosaveEnabled);
+        Assert.True(reloaded.Current.NonClientRegionSupportEnabled);
+        Assert.Equal("Strict", reloaded.Current.TrackingPreventionLevel);
+        Assert.Equal("FluentOverlay", reloaded.Current.ScrollBarStyle);
+        Assert.False(reloaded.Current.BrowserExtensionsEnabled);
+        Assert.True(reloaded.Current.CustomCrashReportingEnabled);
+        Assert.True(reloaded.Current.DefaultContextMenusEnabled);
+        Assert.True(reloaded.Current.WebMessageEnabled);
 
         await reloaded.ResetAsync();
         var reset = new SettingsStore(path).Current;
@@ -233,6 +249,8 @@ public class DownloadAndSettingsStoreTests : IDisposable
         Assert.True(store.Current.AutoUpdateChromium);
         Assert.Equal("Left", store.Current.SidebarPosition);
         Assert.True(store.Current.ShowSidebar);
+        Assert.Equal("Balanced", store.Current.TrackingPreventionLevel);
+        Assert.Equal("Default", store.Current.ScrollBarStyle);
         Assert.Equal(new[] { "home" }, store.Current.ToolbarItems);
         Assert.Contains("bookmarks", store.Current.SidebarItems);
         Assert.Empty(store.Current.PinnedApps);

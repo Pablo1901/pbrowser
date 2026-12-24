@@ -78,7 +78,16 @@ public sealed class AppServices
     {
         Directory.CreateDirectory(Paths.WebView2DataFolder);
         var settings = Settings.Current;
-        var options = new CoreWebView2EnvironmentOptions { AreBrowserExtensionsEnabled = true };
+        var options = new CoreWebView2EnvironmentOptions
+        {
+            AreBrowserExtensionsEnabled = settings.BrowserExtensionsEnabled,
+            EnableTrackingPrevention = settings.TrackingPreventionEnabled,
+            AllowSingleSignOnUsingOSPrimaryAccount = settings.SingleSignOnEnabled,
+            IsCustomCrashReportingEnabled = settings.CustomCrashReportingEnabled,
+            ScrollBarStyle = string.Equals(settings.ScrollBarStyle, "FluentOverlay", StringComparison.OrdinalIgnoreCase)
+                ? CoreWebView2ScrollbarStyle.FluentOverlay
+                : CoreWebView2ScrollbarStyle.Default
+        };
         if (settings.DisableHardwareAcceleration)
             options.AdditionalBrowserArguments = "--disable-gpu";
         // WebView2 uses this language for its menus, dialogs, and the Accept-Language

@@ -134,16 +134,7 @@ public sealed partial class MainWindow
 
     private async Task ConfigureCoreAsync(BrowserTab tab, WebView2 webView, CoreWebView2 core)
     {
-        var settings = core.Settings;
-        settings.AreDefaultScriptDialogsEnabled = true;
-        settings.AreDefaultContextMenusEnabled = true;
-        settings.AreDevToolsEnabled = true;
-        settings.IsStatusBarEnabled = true;
-        settings.IsZoomControlEnabled = true;
-        settings.IsBuiltInErrorPageEnabled = true;
-        settings.AreBrowserAcceleratorKeysEnabled = false;
-        settings.IsPasswordAutosaveEnabled = false;
-        settings.IsGeneralAutofillEnabled = true;
+        ApplyWebViewFlags(core, _services.Settings.Current);
 
         core.NavigationStarting += (_, args) => OnNavigationStarting(tab, args);
         core.NavigationCompleted += (_, args) => OnNavigationCompleted(tab, core, args);
@@ -160,20 +151,61 @@ public sealed partial class MainWindow
         core.WebMessageReceived += (_, args) => OnWebMessageReceived(tab, args);
         core.DownloadStarting += (_, args) => OnDownloadStarting(tab, args);
         core.PermissionRequested += (_, args) => OnPermissionRequested(core, args);
-        try
-        {
-            core.Profile.PreferredColorScheme = _services.Settings.Current.ForceDarkMode
-                ? CoreWebView2PreferredColorScheme.Dark
-                : CoreWebView2PreferredColorScheme.Auto;
-        }
-        catch
-        {
-            // Keep the default color scheme when the profile does not support it.
-        }
 
         await core.AddScriptToExecuteOnDocumentCreatedAsync(BrowserScripts.ShortcutScript);
         await core.AddScriptToExecuteOnDocumentCreatedAsync(BrowserScripts.StoreInstallScript);
         await core.AddScriptToExecuteOnDocumentCreatedAsync(BrowserScripts.MediaSessionScript);
+    }
+
+    /// <summary>Calls one WebView2 flag setter without breaking the other flags on older runtimes.</summary>
+    private static void TryApplyWebViewFlag(Action apply)
+    {
+        try { apply(); } catch { }
+    }
+
+    private static CoreWebView2TrackingPreventionLevel ParseTrackingPreventionLevel(string? level) => level switch
+    {
+        "None" => CoreWebView2TrackingPreventionLevel.None,
+        "Basic" => CoreWebView2TrackingPreventionLevel.Basic,
+        "Strict" => CoreWebView2TrackingPreventionLevel.Strict,
+        _ => CoreWebView2TrackingPreventionLevel.Balanced
+    };
+
+    /// <summary>
+    /// Applies the Flags settings to a WebView2. Page settings change at once;
+    /// the environment flags in AppServices apply after PBrowser restarts.
+    /// </summary>
+    private static void ApplyWebViewFlags(CoreWebView2 core, BrowserSettings flags)
+    {
+        var settings = core.Settings;
+        TryApplyWebViewFlag(() => settings.AreBrowserAcceleratorKeysEnabled = flags.BrowserAcceleratorKeysEnabled);
+        TryApplyWebViewFlag(() => settings.AreDefaultContextMenusEnabled = flags.DefaultContextMenusEnabled);
+        TryApplyWebViewFlag(() => settings.AreDefaultScriptDialogsEnabled = flags.ScriptDialogsEnabled);
+        TryApplyWebViewFlag(() => settings.AreDevToolsEnabled = flags.DevToolsEnabled);
+        TryApplyWebViewFlag(() => settings.AreHostObjectsAllowed = flags.HostObjectsAllowed);
+        TryApplyWebViewFlag(() => settings.IsBuiltInErrorPageEnabled = flags.BuiltInErrorPageEnabled);
+        TryApplyWebViewFlag(() => settings.IsGeneralAutofillEnabled = flags.GeneralAutofillEnabled);
+        TryApplyWebViewFlag(() => settings.IsPasswordAutosaveEnabled = flags.PasswordAutosaveEnabled);
+        TryApplyWebViewFlag(() => settings.IsPinchZoomEnabled = flags.PinchZoomEnabled);
+        TryApplyWebViewFlag(() => settings.IsReputationCheckingRequired = flags.ReputationCheckingRequired);
+        TryApplyWebViewFlag(() => settings.IsScriptEnabled = flags.ScriptEnabled);
+        TryApplyWebViewFlag(() => settings.IsStatusBarEnabled = flags.StatusBarEnabled);
+        TryApplyWebViewFlag(() => settings.IsSwipeNavigationEnabled = flags.SwipeNavigationEnabled);
+        TryApplyWebViewFlag(() => settings.IsWebMessageEnabled = flags.WebMessageEnabled);
+        TryApplyWebViewFlag(() => settings.IsZoomControlEnabled = flags.ZoomControlEnabled);
+        TryApplyWebViewFlag(() => settings.IsNonClientRegionSupportEnabled = flags.NonClientRegionSupportEnabled);
+
+        TryApplyWebViewFlag(() =>
+        {
+            var profile = core.Profile;
+            profile.PreferredColorScheme = flags.ForceDarkMode
+                ? CoreWebView2PreferredColorScheme.Dark
+                : CoreWebView2PreferredColorScheme.Auto;
+            profile.PreferredTrackingPreventionLevel = ParseTrackingPreventionLevel(flags.TrackingPreventionLevel);
+            profile.AreWebViewScriptApisEnabledForServiceWorkers = flags.ServiceWorkerWebViewApisEnabled;
+            profile.IsGeneralAutofillEnabled = flags.GeneralAutofillEnabled;
+            profile.IsPasswordAutosaveEnabled = flags.PasswordAutosaveEnabled;
+        });
     }
 
     /// <summary>
@@ -831,7 +863,7 @@ public sealed partial class MainWindow
         operation.BytesReceivedChanged += (_, _) => OnDownloadBytesChanged(record.Id, operation);
 
         _ = PersistDownloadAsync(record);
-        _hubView.UpdateDownload(record.Clone());
+        UpdateDownloadUi(record.Clone());
         NotifyUnlessPrompt($"Download started: {record.FileName}", NoticeKind.Informational);
     }
 
@@ -883,7 +915,7 @@ public sealed partial class MainWindow
         if (now - active.LastUiUpdate > TimeSpan.FromMilliseconds(200))
         {
             active.LastUiUpdate = now;
-            _hubView.UpdateDownload(active.Record.Clone());
+            UpdateDownloadUi(active.Record.Clone());
         }
     }
 
@@ -902,7 +934,7 @@ public sealed partial class MainWindow
             _downloadOperations.Remove(id);
             ReleaseFinishedDownloadHosts();
             _ = PersistDownloadAsync(active.Record);
-            _hubView.UpdateDownload(active.Record.Clone());
+            UpdateDownloadUi(active.Record.Clone());
             NotifyUnlessPrompt($"Download complete: {active.Record.FileName}", NoticeKind.Success);
         }
         else if (operation.State == CoreWebView2DownloadState.Interrupted)
@@ -910,14 +942,14 @@ public sealed partial class MainWindow
             if (active.Record.State != DownloadState.Paused)
                 active.Record.State = DownloadState.Interrupted;
             _ = PersistDownloadAsync(active.Record);
-            _hubView.UpdateDownload(active.Record.Clone());
+            UpdateDownloadUi(active.Record.Clone());
             NotifyUnlessPrompt($"Download interrupted: {active.Record.FileName}", NoticeKind.Warning);
         }
         else if (active.Record.State != DownloadState.Paused)
         {
             active.Record.State = DownloadState.InProgress;
             _ = PersistDownloadAsync(active.Record);
-            _hubView.UpdateDownload(active.Record.Clone());
+            UpdateDownloadUi(active.Record.Clone());
         }
     }
 
@@ -928,6 +960,13 @@ public sealed partial class MainWindow
             await _services.Downloads.UpdateAsync(record.Clone());
         }
         catch { }
+    }
+
+    /// <summary>Sends a download update to the hub list and the popup window.</summary>
+    private void UpdateDownloadUi(DownloadRecord record)
+    {
+        _hubView.UpdateDownload(record);
+        _downloadsPopupWindow?.UpdateDownload(record);
     }
 
     private async Task DownloadActionAsync(string id, DownloadAction action)
@@ -943,14 +982,14 @@ public sealed partial class MainWindow
                 active.Record.TotalBytes = Math.Max(0, active.Operation.TotalBytesToReceive);
                 active.Record.State = DownloadState.Paused;
                 await PersistDownloadAsync(active.Record);
-                _hubView.UpdateDownload(active.Record.Clone());
+                UpdateDownloadUi(active.Record.Clone());
                 break;
 
             case DownloadAction.Resume:
                 active.Operation.Resume();
                 active.Record.State = DownloadState.InProgress;
                 await PersistDownloadAsync(active.Record);
-                _hubView.UpdateDownload(active.Record.Clone());
+                UpdateDownloadUi(active.Record.Clone());
                 break;
 
             case DownloadAction.Cancel:
@@ -960,7 +999,7 @@ public sealed partial class MainWindow
                 try { active.Operation.Cancel(); } catch { }
                 ReleaseFinishedDownloadHosts();
                 await PersistDownloadAsync(active.Record);
-                _hubView.UpdateDownload(active.Record.Clone());
+                UpdateDownloadUi(active.Record.Clone());
                 NotifyUnlessPrompt($"Download cancelled: {active.Record.FileName}", NoticeKind.Informational);
                 break;
         }

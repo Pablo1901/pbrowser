@@ -151,20 +151,7 @@ public sealed partial class MainWindow
 
     private void OpenDevTools()
     {
-        var core = ActiveCore();
-        if (core is null)
-        {
-            ShowNotice("Open a web page to use developer tools.", NoticeKind.Informational);
-            return;
-        }
-        try
-        {
-            core.OpenDevToolsWindow();
-        }
-        catch (Exception ex)
-        {
-            ShowNotice("Could not open developer tools: " + ex.Message, NoticeKind.Error);
-        }
+        OpenDockedDevTools();
     }
 
     private void ToggleFullScreen()

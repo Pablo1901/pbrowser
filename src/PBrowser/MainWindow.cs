@@ -56,8 +56,11 @@ public sealed partial class MainWindow : Window
     private Border _bookmarksBar = null!;
     private ScrollViewer _bookmarksScroll = null!;
     private StackPanel _bookmarksItems = null!;
+    private Canvas _bookmarkDropCanvas = null!;
     private Border _bookmarkDropIndicator = null!;
-    private int _bookmarkDropIndex;
+    private int _bookmarkDropIndex = -1;
+    private double _bookmarkDropLineX = double.NaN;
+    private double _bookmarkDropLineY = double.NaN;
     private Button _bookmarksOverflowButton = null!;
     private readonly List<Button> _bookmarkButtons = new();
     private string? _draggedBookmarkId;
@@ -74,6 +77,7 @@ public sealed partial class MainWindow : Window
     private Button _reloadButton = null!;
     private FontIcon _reloadGlyph = null!;
     private StackPanel _toolbarItemsPanel = null!;
+    private StackPanel _toolbarRightItemsPanel = null!;
     private Button? _homeButton;
     private Grid _profileAvatarHost = null!;
     private Button _profileButton = null!;
@@ -148,6 +152,10 @@ public sealed partial class MainWindow : Window
     private DispatcherTimer? _memorySaverTimer;
     private InputNonClientPointerSource? _titleBarInput;
     private RectInt32[] _titleBarPassthroughRects = Array.Empty<RectInt32>();
+    private IntPtr _windowFrameHwnd;
+    private WindowSubclassProc? _windowFrameSubclassProc;
+    private bool _windowFrameRefreshScheduled;
+    private const nuint WindowFrameSubclassId = 0x50425746;
 
     private readonly Dictionary<Guid, Task<CoreWebView2>> _webViewInitTasks = new();
     private readonly Dictionary<string, ActiveDownload> _downloadOperations = new();
@@ -184,6 +192,8 @@ public sealed partial class MainWindow : Window
         ConfigureWindow();
         ApplyThemeSetting();
         ApplyBackdrop();
+        InstallWindowFrameSubclass();
+        InstallDevToolsHook();
         InitializeOmnibox();
         InitializeKeyboardAccelerators();
 
@@ -197,6 +207,7 @@ public sealed partial class MainWindow : Window
             UpdateCaptionReserve();
             PositionSuggestions();
             UpdateTitleBarPassthrough();
+            PositionDevToolsWindow();
         };
         _root.Loaded += Root_Loaded;
         Activated += (_, _) => ApplyWindowBorderColor();
@@ -386,6 +397,7 @@ public sealed partial class MainWindow : Window
                 UpdateCaptionReserve();
                 ApplyWindowBorderColor();
                 UpdateTitleBarPassthrough();
+                PositionDevToolsWindow();
             };
         }
         UpdateCaptionReserve();
@@ -589,29 +601,228 @@ public sealed partial class MainWindow : Window
         ApplyWindowBorderColor();
     }
 
+    private const uint WmSize = 0x0005;
+    private const uint WmActivate = 0x0006;
+    private const uint WmEraseBkgnd = 0x0014;
+    private const uint WmWindowPosChanged = 0x0047;
+    private const uint WmDisplayChange = 0x007E;
+    private const uint WmDpiChanged = 0x02E0;
+    private const uint WmThemeChanged = 0x031A;
+    private const uint WmDwmCompositionChanged = 0x031E;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate IntPtr WindowSubclassProc(
+        IntPtr hWnd, uint uMsg, IntPtr wParam, IntPtr lParam, nuint uIdSubclass, IntPtr dwRefData);
+
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
+    [DllImport("comctl32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowSubclass(
+        IntPtr hWnd, WindowSubclassProc pfnSubclass, nuint uIdSubclass, IntPtr dwRefData);
+
+    [DllImport("comctl32.dll")]
+    private static extern IntPtr DefSubclassProc(IntPtr hWnd, uint uMsg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("comctl32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool RemoveWindowSubclass(
+        IntPtr hWnd, WindowSubclassProc pfnSubclass, nuint uIdSubclass);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetClientRect(IntPtr hWnd, out NativeRect lpRect);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool InvalidateRect(IntPtr hWnd, ref NativeRect lpRect, [MarshalAs(UnmanagedType.Bool)] bool bErase);
+
+    [DllImport("user32.dll")]
+    private static extern int FillRect(IntPtr hDC, ref NativeRect lprc, IntPtr hbr);
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateSolidBrush(uint crColor);
+
+    [DllImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DeleteObject(IntPtr hObject);
+
     /// <summary>
-    /// Colours the DWM window border to match the app background. On WinUI 3
-    /// the one-pixel top border can stay white when a maximized window is shown
-    /// on a display with a different scale; setting the border colour hides it.
+    /// WinUI 3 hosts its content in a child window inside the top-level window.
+    /// On displays with a lower scale or on mixed-scale setups, a maximized window
+    /// can leave the top few pixels uncovered while WinUI sizes the child window.
+    /// That strip shows the top-level window's GDI erase colour, which WinUI sets
+    /// to the default light window background instead of the app's dark surface.
+    /// The DWM top rim can also keep the wrong theme after the move.
+    /// This subclasses the top-level window so the strip is painted in the current
+    /// app background colour, and keeps the DWM frame theme and border colour in
+    /// sync after DPI, maximize, display, activation and theme changes.
     /// </summary>
     private void ApplyWindowBorderColor()
+    {
+        try
+        {
+            var hwnd = _windowFrameHwnd;
+            if (hwnd == IntPtr.Zero)
+                hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            if (hwnd == IntPtr.Zero)
+                return;
+
+            // Tell DWM which theme the frame uses so the top rim follows the app
+            // theme, including when the app theme differs from the Windows theme.
+            var immersiveDark = Palette.IsDark ? 1 : 0;
+            const int DwmwaUseImmersiveDarkMode = 20;
+            const int DwmwaUseImmersiveDarkModeBefore20H1 = 19;
+            if (DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkMode, ref immersiveDark, sizeof(int)) != 0)
+                _ = DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkModeBefore20H1, ref immersiveDark, sizeof(int));
+
+            // Set an explicit border colour. DWMWA_COLOR_NONE is not a reliable
+            // "no border": with extended content it can paint a flat white rim.
+            var color = Palette.WindowFallback.Color;
+            var colorRef = color.R | (color.G << 8) | (color.B << 16);
+            const int DwmwaBorderColor = 34;
+            _ = DwmSetWindowAttribute(hwnd, DwmwaBorderColor, ref colorRef, sizeof(int));
+
+            InvalidateTopStrip(hwnd);
+        }
+        catch
+        {
+            // Older Windows versions ignore the border colour attribute.
+        }
+    }
+
+    private void InstallWindowFrameSubclass()
     {
         try
         {
             var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
             if (hwnd == IntPtr.Zero)
                 return;
-            var color = Palette.WindowFallback.Color;
-            var colorRef = color.R | (color.G << 8) | (color.B << 16);
-            const int DwmwaBorderColor = 34;
-            DwmSetWindowAttribute(hwnd, DwmwaBorderColor, ref colorRef, sizeof(int));
+            _windowFrameHwnd = hwnd;
+            _windowFrameSubclassProc = WindowFrameSubclassProc;
+            if (!SetWindowSubclass(hwnd, _windowFrameSubclassProc, WindowFrameSubclassId, IntPtr.Zero))
+            {
+                _windowFrameSubclassProc = null;
+                _windowFrameHwnd = IntPtr.Zero;
+                return;
+            }
+            ApplyWindowBorderColor();
         }
         catch
         {
-            // Older Windows versions ignore the border colour attribute.
+            _windowFrameSubclassProc = null;
+            _windowFrameHwnd = IntPtr.Zero;
+        }
+    }
+
+    private void RemoveWindowFrameSubclass()
+    {
+        var hwnd = _windowFrameHwnd;
+        var proc = _windowFrameSubclassProc;
+        _windowFrameHwnd = IntPtr.Zero;
+        _windowFrameSubclassProc = null;
+        if (hwnd == IntPtr.Zero || proc is null)
+            return;
+        try { RemoveWindowSubclass(hwnd, proc, WindowFrameSubclassId); } catch { }
+    }
+
+    private IntPtr WindowFrameSubclassProc(
+        IntPtr hWnd, uint uMsg, IntPtr wParam, IntPtr lParam, nuint uIdSubclass, IntPtr dwRefData)
+    {
+        if (_shellHookMessage != 0 && uMsg == _shellHookMessage)
+        {
+            try { HandleDevToolsShellMessage(wParam, lParam); } catch { }
+            return IntPtr.Zero;
+        }
+
+        if (uMsg == WmEraseBkgnd)
+        {
+            try
+            {
+                if (PaintWindowBackground(hWnd, wParam))
+                    return new IntPtr(1);
+            }
+            catch
+            {
+                // Fall back to the WinUI handler.
+            }
+            return DefSubclassProc(hWnd, uMsg, wParam, lParam);
+        }
+
+        var result = DefSubclassProc(hWnd, uMsg, wParam, lParam);
+        switch (uMsg)
+        {
+            case WmSize:
+            case WmActivate:
+            case WmWindowPosChanged:
+            case WmDisplayChange:
+            case WmDpiChanged:
+            case WmThemeChanged:
+            case WmDwmCompositionChanged:
+                try { ScheduleWindowFrameRefresh(); } catch { }
+                break;
+        }
+        return result;
+    }
+
+    private static bool PaintWindowBackground(IntPtr hwnd, IntPtr hdc)
+    {
+        if (hdc == IntPtr.Zero || !GetClientRect(hwnd, out var rect) || rect.Right <= rect.Left || rect.Bottom <= rect.Top)
+            return false;
+        var color = Palette.WindowFallback.Color;
+        var colorRef = (uint)(color.R | (color.G << 8) | (color.B << 16));
+        var brush = CreateSolidBrush(colorRef);
+        if (brush == IntPtr.Zero)
+            return false;
+        try
+        {
+            return FillRect(hdc, ref rect, brush) != 0;
+        }
+        finally
+        {
+            DeleteObject(brush);
+        }
+    }
+
+    private void InvalidateTopStrip(IntPtr hwnd)
+    {
+        if (!GetClientRect(hwnd, out var rect) || rect.Right <= rect.Left || rect.Bottom <= rect.Top)
+            return;
+        var strip = new NativeRect
+        {
+            Left = 0,
+            Top = 0,
+            Right = rect.Right,
+            Bottom = Math.Min(rect.Bottom, 64)
+        };
+        _ = InvalidateRect(hwnd, ref strip, true);
+    }
+
+    private void ScheduleWindowFrameRefresh()
+    {
+        if (_windowFrameRefreshScheduled || _isClosing)
+            return;
+        var queue = _root.DispatcherQueue;
+        if (queue is null)
+            return;
+        _windowFrameRefreshScheduled = true;
+        if (!queue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            _windowFrameRefreshScheduled = false;
+            ApplyWindowBorderColor();
+        }))
+        {
+            _windowFrameRefreshScheduled = false;
         }
     }
 
@@ -714,7 +925,7 @@ public sealed partial class MainWindow : Window
         UpdateBackdropAwareness();
         ApplyPageFrame();
         UpdateProfileButton();
-        ApplyColorSchemeToTabs(settings);
+        ApplyWebViewFlagsToTabs(settings);
         var settingsView = _settingsView;
         if (settingsView is { Visibility: Visibility.Visible })
             settingsView.Refresh();
@@ -730,25 +941,21 @@ public sealed partial class MainWindow : Window
         ApplyMemorySaver();
     }
 
-    /// <summary>Applies the dark color scheme flag to the WebView2 profile of open tabs.</summary>
-    private void ApplyColorSchemeToTabs(BrowserSettings settings)
+    /// <summary>Applies the WebView2 Flags settings to every open web tab.</summary>
+    private void ApplyWebViewFlagsToTabs(BrowserSettings settings)
     {
-        var scheme = settings.ForceDarkMode
-            ? CoreWebView2PreferredColorScheme.Dark
-            : CoreWebView2PreferredColorScheme.Auto;
         foreach (var tab in _tabs)
         {
             if (tab.Kind != BrowserTabKind.Web)
                 continue;
             try
             {
-                var profile = tab.WebView?.CoreWebView2?.Profile;
-                if (profile is not null && profile.PreferredColorScheme != scheme)
-                    profile.PreferredColorScheme = scheme;
+                if (tab.WebView?.CoreWebView2 is { } core)
+                    ApplyWebViewFlags(core, settings);
             }
             catch
             {
-                // Keep the current color scheme when the profile cannot change it.
+                // Keep the current engine behavior when a tab cannot be updated.
             }
         }
     }
@@ -951,12 +1158,13 @@ public sealed partial class MainWindow : Window
             Padding = new Thickness(8, 0, 8, 0),
             ColumnSpacing = 2
         };
-        // Columns: 0 back, 1 forward, 2 reload, 3 toolbar buttons, 4 media
-        // control, 5 address bar, 6 InPrivate badge, 7 profile, 8 menu.
-        for (var i = 0; i < 9; i++)
+        // Columns: 0 back, 1 forward, 2 reload, 3 home, 4 address bar,
+        // 5 InPrivate badge, 6 right toolbar buttons, 7 media control,
+        // 8 profile, 9 menu.
+        for (var i = 0; i < 10; i++)
             bar.ColumnDefinitions.Add(new ColumnDefinition
             {
-                Width = i == 5 ? new GridLength(1, GridUnitType.Star) : GridLength.Auto
+                Width = i == 4 ? new GridLength(1, GridUnitType.Star) : GridLength.Auto
             });
 
         // Toolbar buttons are icon-only: no background or border in any state.
@@ -969,8 +1177,8 @@ public sealed partial class MainWindow : Window
         AddToolbarChild(bar, _forwardButton, 1);
         AddToolbarChild(bar, _reloadButton, 2);
 
-        // Customizable toolbar buttons (Home, Bookmarks, History, Downloads,
-        // Extensions, Settings) sit between Reload and the address bar.
+        // Only Home stays on the left of the address bar. The other
+        // customizable buttons sit on the right side of the toolbar.
         _toolbarItemsPanel = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -983,7 +1191,7 @@ public sealed partial class MainWindow : Window
         // Media icon for the page that is playing audio or video. It opens a
         // flyout with the cover, title, and controls.
         _mediaButton = BuildMediaControl();
-        AddToolbarChild(bar, _mediaButton, 4);
+        AddToolbarChild(bar, _mediaButton, 7);
 
         // Address bar
         _addressBarHost = new Border
@@ -1052,24 +1260,33 @@ public sealed partial class MainWindow : Window
         addressGrid.Children.Add(_bookmarkButton);
 
         _addressBarHost.Child = addressGrid;
-        Grid.SetColumn(_addressBarHost, 5);
+        Grid.SetColumn(_addressBarHost, 4);
         bar.Children.Add(_addressBarHost);
 
         _privateBadge = Fluent.Pill("InPrivate", Palette.CardBackgroundStrong, Palette.TextPrimary);
         _privateBadge.Margin = new Thickness(4, 0, 4, 0);
         _privateBadge.Visibility = _isPrivateWindow ? Visibility.Visible : Visibility.Collapsed;
         ToolTipService.SetToolTip(_privateBadge, "InPrivate window: history and cookies from this window are not saved.");
-        Grid.SetColumn(_privateBadge, 6);
+        Grid.SetColumn(_privateBadge, 5);
         bar.Children.Add(_privateBadge);
+
+        _toolbarRightItemsPanel = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 0,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(2, 0, 2, 0)
+        };
+        AddToolbarChild(bar, _toolbarRightItemsPanel, 6);
 
         // Active profile button: avatar plus a menu to switch, add, or manage profiles.
         _profileAvatarHost = new Grid { Width = 28, Height = 28 };
         _profileAvatarHost.Children.Add(Fluent.Avatar("Personal", 0, 26));
         _profileButton = Fluent.ToolbarButton((UIElement)_profileAvatarHost, "Profile", (_, _) => ShowProfileMenu());
-        AddToolbarChild(bar, _profileButton, 7);
+        AddToolbarChild(bar, _profileButton, 8);
 
         _menuButton = Fluent.ToolbarButton("\uE712", "Settings and more", (_, _) => ShowMainMenu());
-        AddToolbarChild(bar, _menuButton, 8);
+        AddToolbarChild(bar, _menuButton, 9);
 
         _loadingBar = new ProgressBar
         {
@@ -1081,7 +1298,7 @@ public sealed partial class MainWindow : Window
             Visibility = Visibility.Collapsed
         };
         Grid.SetColumn(_loadingBar, 0);
-        Grid.SetColumnSpan(_loadingBar, 9);
+        Grid.SetColumnSpan(_loadingBar, 10);
         bar.Children.Add(_loadingBar);
 
         RebuildToolbarItems();
@@ -1177,32 +1394,56 @@ public sealed partial class MainWindow : Window
             Margin = new Thickness(8, 0, 4, 0)
         };
         _bookmarksItems.AllowDrop = true;
+        _bookmarksItems.DragOver += (_, e) =>
+        {
+            e.AcceptedOperation = DataPackageOperation.Move | DataPackageOperation.Copy;
+            e.DragUIOverride.IsGlyphVisible = false;
+            e.DragUIOverride.Caption = "Move";
+            e.Handled = true;
+            UpdateBookmarkDropIndicator(e);
+        };
+        _bookmarksItems.DragLeave += (_, _) => HideBookmarkDropIndicator();
+        _bookmarksItems.Drop += async (_, e) =>
+        {
+            e.Handled = true;
+            var index = _bookmarkDropIndex >= 0 ? _bookmarkDropIndex : (int?)null;
+            HideBookmarkDropIndicator();
+            await HandleBookmarkDropAsync(e, null, index);
+        };
+
+        // The drop line sits on an overlay so moving it never changes the bar
+        // layout or moves the buttons under the pointer.
+        _bookmarkDropCanvas = new Canvas { IsHitTestVisible = false };
         _bookmarkDropIndicator = new Border
         {
             Width = 3,
             Height = 24,
             Background = Palette.Accent,
             CornerRadius = new CornerRadius(2),
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(1, 0, 1, 0),
             Visibility = Visibility.Collapsed
         };
-        _bookmarksItems.DragOver += (s, e) =>
+        _bookmarkDropCanvas.Children.Add(_bookmarkDropIndicator);
+        var itemsHost = new Grid { Background = _transparentBrush };
+        itemsHost.Children.Add(_bookmarksItems);
+        itemsHost.Children.Add(_bookmarkDropCanvas);
+        itemsHost.AllowDrop = true;
+        itemsHost.DragOver += (_, e) =>
         {
             e.AcceptedOperation = DataPackageOperation.Move | DataPackageOperation.Copy;
             e.DragUIOverride.IsGlyphVisible = false;
             e.DragUIOverride.Caption = "Move";
             e.Handled = true;
-            UpdateBookmarkDropIndicator(null, e);
+            UpdateBookmarkDropIndicator(e);
         };
-        _bookmarksItems.DragLeave += (_, _) => HideBookmarkDropIndicator();
-        _bookmarksItems.Drop += async (s, e) =>
+        itemsHost.DragLeave += (_, _) => HideBookmarkDropIndicator();
+        itemsHost.Drop += async (_, e) =>
         {
             e.Handled = true;
-            var index = _bookmarkDropIndex;
+            var index = _bookmarkDropIndex >= 0 ? _bookmarkDropIndex : (int?)null;
             HideBookmarkDropIndicator();
             await HandleBookmarkDropAsync(e, null, index);
         };
+
         _bookmarksScroll = new ScrollViewer
         {
             AllowDrop = true,
@@ -1210,7 +1451,7 @@ public sealed partial class MainWindow : Window
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
             HorizontalScrollMode = ScrollMode.Disabled,
             VerticalScrollMode = ScrollMode.Disabled,
-            Content = _bookmarksItems,
+            Content = itemsHost,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -1255,25 +1496,41 @@ public sealed partial class MainWindow : Window
         {
             e.AcceptedOperation = DataPackageOperation.Copy | DataPackageOperation.Move;
             e.DragUIOverride.IsGlyphVisible = false;
-            e.DragUIOverride.Caption = "Add";
+            var moving = _draggedBookmarkId is not null;
+            e.DragUIOverride.Caption = moving ? "Move" : "Add";
             e.Handled = true;
+            if (moving)
+                UpdateBookmarkDropIndicator(e);
+            else
+                HideBookmarkDropIndicator();
         };
+        border.DragLeave += (_, _) => HideBookmarkDropIndicator();
         border.Drop += async (_, e) =>
         {
             e.Handled = true;
-            await HandleBookmarkDropAsync(e, null);
+            var index = _bookmarkDropIndex >= 0 ? _bookmarkDropIndex : (int?)null;
+            HideBookmarkDropIndicator();
+            await HandleBookmarkDropAsync(e, null, index);
         };
         _bookmarksScroll.DragOver += (_, e) =>
         {
             e.AcceptedOperation = DataPackageOperation.Copy | DataPackageOperation.Move;
             e.DragUIOverride.IsGlyphVisible = false;
-            e.DragUIOverride.Caption = "Add";
+            var moving = _draggedBookmarkId is not null;
+            e.DragUIOverride.Caption = moving ? "Move" : "Add";
             e.Handled = true;
+            if (moving)
+                UpdateBookmarkDropIndicator(e);
+            else
+                HideBookmarkDropIndicator();
         };
+        _bookmarksScroll.DragLeave += (_, _) => HideBookmarkDropIndicator();
         _bookmarksScroll.Drop += async (_, e) =>
         {
             e.Handled = true;
-            await HandleBookmarkDropAsync(e, null);
+            var index = _bookmarkDropIndex >= 0 ? _bookmarkDropIndex : (int?)null;
+            HideBookmarkDropIndicator();
+            await HandleBookmarkDropAsync(e, null, index);
         };
         border.SizeChanged += (_, _) => UpdateBookmarkOverflow();
         _bookmarksBar = border;
@@ -1350,6 +1607,8 @@ public sealed partial class MainWindow : Window
         _mainRow = new Grid();
         _mainRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _mainRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        _devToolsColumn = new ColumnDefinition { Width = new GridLength(0) };
+        _mainRow.ColumnDefinitions.Add(_devToolsColumn);
 
         // The rail (sidebar) is rebuilt from settings: pinned apps, visible
         // buttons, and a left/right position chosen in the customize dialog.
@@ -1401,6 +1660,12 @@ public sealed partial class MainWindow : Window
             UpdatePageFrameClip(_services.Settings.Current.ShowPageFrame && !_isFullScreen);
         Grid.SetColumn(_pageFrame, 1);
         _mainRow.Children.Add(_pageFrame);
+
+        // Docked developer tools pane on the right, hidden until Inspect or the
+        // Developer tools command opens it.
+        _devToolsPane = BuildDevToolsPane();
+        Grid.SetColumn(_devToolsPane, 2);
+        _mainRow.Children.Add(_devToolsPane);
 
         Grid.SetRow(_mainRow, 2);
         _root.Children.Add(_mainRow);
@@ -1483,6 +1748,9 @@ public sealed partial class MainWindow : Window
     private void MainWindow_Closed(object sender, WindowEventArgs args)
     {
         _isClosing = true;
+        RemoveDevToolsHook();
+        CloseDockedDevTools(closeWindow: false);
+        RemoveWindowFrameSubclass();
         _sessionTimer?.Stop();
         _memorySaverTimer?.Stop();
         SaveWindowPlacement();
@@ -1490,6 +1758,7 @@ public sealed partial class MainWindow : Window
         CancelTabDrag();
         CloseExtensionsPanel();
         CloseExtensionPopup();
+        CloseDownloadsPopup();
         try { _mediaBridge?.Dispose(); } catch { }
         _mediaBridge = null;
         _noticeTimer.Stop();

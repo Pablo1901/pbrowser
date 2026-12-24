@@ -8,6 +8,8 @@ public sealed class SettingsStore
     private static readonly string[] ValidSidebarPositions = { "Left", "Right" };
     private static readonly string[] ValidStartupBehaviors =
         { BrowserSettings.StartupNewTab, BrowserSettings.StartupContinue, BrowserSettings.StartupOpenPage };
+    private static readonly string[] ValidTrackingPreventionLevels = { "None", "Basic", "Balanced", "Strict" };
+    private static readonly string[] ValidScrollBarStyles = { "Default", "FluentOverlay" };
 
     private readonly string _filePath;
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -92,6 +94,29 @@ public sealed class SettingsStore
         PreferredLanguage = settings.PreferredLanguage,
         ForceDarkMode = settings.ForceDarkMode,
         DisableHardwareAcceleration = settings.DisableHardwareAcceleration,
+        BrowserAcceleratorKeysEnabled = settings.BrowserAcceleratorKeysEnabled,
+        DefaultContextMenusEnabled = settings.DefaultContextMenusEnabled,
+        ScriptDialogsEnabled = settings.ScriptDialogsEnabled,
+        DevToolsEnabled = settings.DevToolsEnabled,
+        HostObjectsAllowed = settings.HostObjectsAllowed,
+        BuiltInErrorPageEnabled = settings.BuiltInErrorPageEnabled,
+        GeneralAutofillEnabled = settings.GeneralAutofillEnabled,
+        PasswordAutosaveEnabled = settings.PasswordAutosaveEnabled,
+        PinchZoomEnabled = settings.PinchZoomEnabled,
+        ReputationCheckingRequired = settings.ReputationCheckingRequired,
+        ScriptEnabled = settings.ScriptEnabled,
+        StatusBarEnabled = settings.StatusBarEnabled,
+        SwipeNavigationEnabled = settings.SwipeNavigationEnabled,
+        WebMessageEnabled = settings.WebMessageEnabled,
+        ZoomControlEnabled = settings.ZoomControlEnabled,
+        NonClientRegionSupportEnabled = settings.NonClientRegionSupportEnabled,
+        ServiceWorkerWebViewApisEnabled = settings.ServiceWorkerWebViewApisEnabled,
+        TrackingPreventionLevel = settings.TrackingPreventionLevel,
+        ScrollBarStyle = settings.ScrollBarStyle,
+        BrowserExtensionsEnabled = settings.BrowserExtensionsEnabled,
+        TrackingPreventionEnabled = settings.TrackingPreventionEnabled,
+        SingleSignOnEnabled = settings.SingleSignOnEnabled,
+        CustomCrashReportingEnabled = settings.CustomCrashReportingEnabled,
         SiteZoomLevels = settings.SiteZoomLevels is null
             ? new Dictionary<string, double>()
             : new Dictionary<string, double>(settings.SiteZoomLevels),
@@ -179,6 +204,18 @@ public sealed class SettingsStore
         settings.StartupUrl = UrlHelper.TryNormalizeSiteUrl(startupUrl, out var normalizedStartupUrl) ? normalizedStartupUrl : "";
 
         settings.PreferredLanguage = LanguageCatalog.Normalize(settings.PreferredLanguage);
+
+        if (!ValidTrackingPreventionLevels.Contains(settings.TrackingPreventionLevel, StringComparer.OrdinalIgnoreCase))
+            settings.TrackingPreventionLevel = BrowserSettings.DefaultTrackingPreventionLevel;
+        else
+            settings.TrackingPreventionLevel = ValidTrackingPreventionLevels.First(level =>
+                level.Equals(settings.TrackingPreventionLevel, StringComparison.OrdinalIgnoreCase));
+
+        if (!ValidScrollBarStyles.Contains(settings.ScrollBarStyle, StringComparer.OrdinalIgnoreCase))
+            settings.ScrollBarStyle = BrowserSettings.DefaultScrollBarStyle;
+        else
+            settings.ScrollBarStyle = ValidScrollBarStyles.First(style =>
+                style.Equals(settings.ScrollBarStyle, StringComparison.OrdinalIgnoreCase));
 
         var zoom = new Dictionary<string, double>();
         if (settings.SiteZoomLevels is not null)

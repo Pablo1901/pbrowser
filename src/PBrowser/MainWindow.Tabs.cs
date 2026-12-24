@@ -454,7 +454,11 @@ public sealed partial class MainWindow
         }
 
         if (!ReferenceEquals(_activeTab, tab))
+        {
             HideFindBar();
+            if (_devToolsHwnd != IntPtr.Zero)
+                CloseDockedDevTools();
+        }
         UpdateChromeVisibility();
 
         _activeTab = tab;
@@ -656,10 +660,10 @@ public sealed partial class MainWindow
 
         if (_tabs.Count == 0)
         {
-            if (_isClosing)
-                return;
-            var fresh = CreateTabInternal(_isPrivateWindow);
-            ActivateTab(fresh, focusAddress: true);
+            // Closing the last tab closes its window, like a torn-off tab that
+            // leaves the source window empty.
+            if (!_isClosing)
+                Close();
             return;
         }
 
@@ -820,6 +824,8 @@ public sealed partial class MainWindow
 
     private void DetachWebView(BrowserTab tab, bool deferClose = true)
     {
+        if (ReferenceEquals(tab, _devToolsTab))
+            CloseDockedDevTools();
         var webView = tab.WebView;
         tab.WebView = null;
         if (webView is null)
@@ -876,6 +882,8 @@ public sealed partial class MainWindow
 
         if (tab.Kind is BrowserTabKind.Web or BrowserTabKind.Settings)
         {
+            if (_devToolsHwnd != IntPtr.Zero)
+                CloseDockedDevTools();
             // Detach the WebView so media and other background activity stop
             // when leaving the page for the new-tab page.
             if (tab.Kind == BrowserTabKind.Web)
@@ -906,6 +914,8 @@ public sealed partial class MainWindow
 
     private void OpenHub(HubSection section)
     {
+        if (_devToolsHwnd != IntPtr.Zero)
+            CloseDockedDevTools();
         _openHub = section;
         HideFindBar();
         _hubView.ShowSection(section);
@@ -1063,6 +1073,7 @@ public sealed partial class MainWindow
             };
             button.DropCompleted += async (sender, e) =>
             {
+                HideBookmarkDropIndicator();
                 if (e.DropResult == DataPackageOperation.None && _draggedBookmarkId == bookmark.Id)
                 {
                     await _services.Bookmarks.RemoveAsync(bookmark.Id);
@@ -1070,20 +1081,18 @@ public sealed partial class MainWindow
                 }
                 _draggedBookmarkId = null;
             };
-            button.DragOver += (sender, e) =>
+            button.DragOver += (_, e) =>
             {
                 e.AcceptedOperation = DataPackageOperation.Move | DataPackageOperation.Copy;
                 e.DragUIOverride.IsGlyphVisible = false;
                 e.DragUIOverride.Caption = "Move";
                 e.Handled = true;
-                if (sender is Button b)
-                    UpdateBookmarkDropIndicator(b, e);
+                UpdateBookmarkDropIndicator(e);
             };
-            button.DragLeave += (_, _) => HideBookmarkDropIndicator();
-            button.Drop += async (sender, e) =>
+            button.Drop += async (_, e) =>
             {
                 e.Handled = true;
-                var index = _bookmarkDropIndex;
+                var index = _bookmarkDropIndex >= 0 ? _bookmarkDropIndex : (int?)null;
                 HideBookmarkDropIndicator();
                 await HandleBookmarkDropAsync(e, bookmark.Id, index);
             };
@@ -1334,6 +1343,7 @@ public sealed partial class MainWindow
             };
             button.DropCompleted += async (sender, e) =>
             {
+                HideBookmarkDropIndicator();
                 if (e.DropResult == DataPackageOperation.None && _draggedBookmarkId == bookmark.Id)
                 {
                     await _services.Bookmarks.RemoveAsync(bookmark.Id);
@@ -1423,39 +1433,62 @@ public sealed partial class MainWindow
         flyout.ShowAt(_bookmarksOverflowButton);
     }
 
-    private void UpdateBookmarkDropIndicator(Button? target, DragEventArgs e)
+    private void UpdateBookmarkDropIndicator(DragEventArgs e)
     {
-        if (_bookmarksItems is null || _bookmarkDropIndicator is null)
+        if (_bookmarkDropCanvas is null || _bookmarkDropIndicator is null)
             return;
-        if (_bookmarksItems.Children.Contains(_bookmarkDropIndicator))
-            _bookmarksItems.Children.Remove(_bookmarkDropIndicator);
 
-        int index;
-        if (target is null)
+        var visible = new List<Button>();
+        foreach (var button in _bookmarkButtons)
         {
-            index = _bookmarksItems.Children.Count;
+            if (button.Visibility != Visibility.Visible)
+                break;
+            visible.Add(button);
         }
-        else
+
+        var x = e.GetPosition(_bookmarkDropCanvas).X;
+        var index = visible.Count;
+        var lineX = 8.0;
+        var found = false;
+        for (var i = 0; i < visible.Count; i++)
         {
-            var pos = e.GetPosition(target);
-            var buttonIndex = _bookmarksItems.Children.IndexOf(target);
-            if (buttonIndex < 0)
-                buttonIndex = _bookmarksItems.Children.Count;
-            index = pos.X < (target.ActualWidth / 2.0) ? buttonIndex : buttonIndex + 1;
+            var bounds = visible[i].TransformToVisual(_bookmarkDropCanvas).TransformBounds(
+                new Windows.Foundation.Rect(0, 0, visible[i].ActualWidth, visible[i].ActualHeight));
+            if (x < bounds.X + bounds.Width / 2.0)
+            {
+                index = i;
+                lineX = bounds.X;
+                found = true;
+                break;
+            }
+            lineX = bounds.X + bounds.Width;
         }
-        index = Math.Clamp(index, 0, _bookmarksItems.Children.Count);
+        if (!found && visible.Count == 0)
+            lineX = 8;
         _bookmarkDropIndex = index;
-        _bookmarkDropIndicator.Visibility = Visibility.Visible;
-        _bookmarksItems.Children.Insert(index, _bookmarkDropIndicator);
+
+        var y = Math.Max(0, (_bookmarkDropCanvas.ActualHeight - _bookmarkDropIndicator.Height) / 2.0);
+        if (double.IsNaN(_bookmarkDropLineX) || Math.Abs(_bookmarkDropLineX - lineX) > 0.1)
+        {
+            _bookmarkDropLineX = lineX;
+            Canvas.SetLeft(_bookmarkDropIndicator, lineX - _bookmarkDropIndicator.Width / 2.0);
+        }
+        if (double.IsNaN(_bookmarkDropLineY) || Math.Abs(_bookmarkDropLineY - y) > 0.1)
+        {
+            _bookmarkDropLineY = y;
+            Canvas.SetTop(_bookmarkDropIndicator, y);
+        }
+        if (_bookmarkDropIndicator.Visibility != Visibility.Visible)
+            _bookmarkDropIndicator.Visibility = Visibility.Visible;
     }
 
     private void HideBookmarkDropIndicator()
     {
-        if (_bookmarksItems is null || _bookmarkDropIndicator is null)
-            return;
-        if (_bookmarksItems.Children.Contains(_bookmarkDropIndicator))
-            _bookmarksItems.Children.Remove(_bookmarkDropIndicator);
-        _bookmarkDropIndicator.Visibility = Visibility.Collapsed;
+        _bookmarkDropIndex = -1;
+        _bookmarkDropLineX = double.NaN;
+        _bookmarkDropLineY = double.NaN;
+        if (_bookmarkDropIndicator is not null && _bookmarkDropIndicator.Visibility != Visibility.Collapsed)
+            _bookmarkDropIndicator.Visibility = Visibility.Collapsed;
     }
 
     private void UpdateBookmarkOverflow()

@@ -100,6 +100,9 @@ public sealed class SettingsPage : UserControl
     // Flags
     private readonly ToggleSwitch _forceDarkModeToggle;
     private readonly ToggleSwitch _disableHardwareAccelerationToggle;
+    private readonly ComboBox _trackingPreventionCombo;
+    private readonly ComboBox _scrollBarStyleCombo;
+    private readonly List<(ToggleSwitch Toggle, Func<BrowserSettings, bool> Get, Action<BrowserSettings, bool> Set)> _webViewFlagToggles = new();
 
     // About
     private readonly TextBlock _appVersionText;
@@ -189,6 +192,12 @@ public sealed class SettingsPage : UserControl
 
         _forceDarkModeToggle = Toggle(settings.ForceDarkMode);
         _disableHardwareAccelerationToggle = Toggle(settings.DisableHardwareAcceleration);
+        _trackingPreventionCombo = Fluent.ComboBox(
+            new[] { "None", "Basic", "Balanced", "Strict" }, settings.TrackingPreventionLevel, 160);
+        _scrollBarStyleCombo = Fluent.ComboBox(
+            new[] { "Default", "Fluent overlay" },
+            settings.ScrollBarStyle == "FluentOverlay" ? "Fluent overlay" : "Default",
+            160);
 
         _appVersionText = Fluent.Caption("");
         _runtimeText = Fluent.Caption("", wrap: true);
@@ -289,6 +298,13 @@ public sealed class SettingsPage : UserControl
 
             _forceDarkModeToggle.IsOn = settings.ForceDarkMode;
             _disableHardwareAccelerationToggle.IsOn = settings.DisableHardwareAcceleration;
+            if (!Equals(_trackingPreventionCombo.SelectedItem, settings.TrackingPreventionLevel))
+                _trackingPreventionCombo.SelectedItem = settings.TrackingPreventionLevel;
+            var scrollBarStyle = settings.ScrollBarStyle == "FluentOverlay" ? "Fluent overlay" : "Default";
+            if (!Equals(_scrollBarStyleCombo.SelectedItem, scrollBarStyle))
+                _scrollBarStyleCombo.SelectedItem = scrollBarStyle;
+            foreach (var (toggle, get, _) in _webViewFlagToggles)
+                toggle.IsOn = get(settings);
 
             _appVersionText.Text = "Version " + (typeof(App).Assembly.GetName().Version?.ToString(3) ?? "1.0.0");
             _runtimeText.Text = _context.GetRuntimeVersion();
@@ -1083,10 +1099,83 @@ public sealed class SettingsPage : UserControl
     {
         var panel = new StackPanel { Spacing = 18 };
         panel.Children.Add(Header("Flags", "Change how the Chromium engine behaves. Flags are for testing and for fixing problems; keep them off unless you need them."));
+        _webViewFlagToggles.Clear();
+
+        void AddToggle(List<UIElement> rows, string title, string description,
+            Func<BrowserSettings, bool> get, Action<BrowserSettings, bool> set)
+        {
+            var toggle = Toggle(get(_context.Services.Settings.Current));
+            toggle.Toggled += async (_, _) =>
+            {
+                if (_loading) return;
+                var value = toggle.IsOn;
+                await SaveAsync(settings => set(settings, value));
+            };
+            _webViewFlagToggles.Add((toggle, get, set));
+            rows.Add(Row(title, description, toggle));
+        }
+
         panel.Children.Add(Group("Rendering",
             Row("Dark color scheme for websites", "Websites that support dark mode use their dark colors (prefers-color-scheme: dark). Pages without a dark theme stay light. Open pages can change as soon as the flag changes.", _forceDarkModeToggle),
             Row("Disable hardware acceleration", "Render pages with the CPU instead of the graphics card. This takes effect after PBrowser restarts. It uses more CPU and can fix display problems on some PCs.", _disableHardwareAccelerationToggle)));
-        panel.Children.Add(Fluent.Caption("A flag that is off uses the default engine behavior. To open this page again, type pbrowser://flags in the address bar.", wrap: true));
+
+        var engineRows = new List<UIElement>();
+        AddToggle(engineRows, "Browser extensions", "Allow extensions to be installed and used in profiles. Takes effect after PBrowser restarts.",
+            settings => settings.BrowserExtensionsEnabled, (settings, value) => settings.BrowserExtensionsEnabled = value);
+        AddToggle(engineRows, "Tracking prevention", "Block known trackers with the engine's tracking prevention feature. Takes effect after PBrowser restarts.",
+            settings => settings.TrackingPreventionEnabled, (settings, value) => settings.TrackingPreventionEnabled = value);
+        engineRows.Add(Row("Tracking prevention level", "Choose how much the engine blocks trackers: None, Basic, Balanced (default), or Strict. Open pages keep the profile level until reloaded.", _trackingPreventionCombo));
+        AddToggle(engineRows, "Single sign-on with Windows", "Let sites sign in with the Microsoft account signed in to Windows. Takes effect after PBrowser restarts.",
+            settings => settings.SingleSignOnEnabled, (settings, value) => settings.SingleSignOnEnabled = value);
+        AddToggle(engineRows, "Custom crash reporting", "When on, crash data stays on this PC and is not sent to Microsoft. Takes effect after PBrowser restarts.",
+            settings => settings.CustomCrashReportingEnabled, (settings, value) => settings.CustomCrashReportingEnabled = value);
+        engineRows.Add(Row("Scroll bar style", "Choose the default browser scroll bars or the Windows 11 Fluent overlay scroll bars. Takes effect after PBrowser restarts.", _scrollBarStyleCombo));
+        panel.Children.Add(Group("Engine (restart required)", engineRows.ToArray()));
+
+        var pageRows = new List<UIElement>();
+        AddToggle(pageRows, "Browser shortcut keys inside pages", "Let WebView2 handle its own shortcut keys, such as F5, Ctrl+P, and Ctrl+F. When off, PBrowser handles browser shortcuts.",
+            settings => settings.BrowserAcceleratorKeysEnabled, (settings, value) => settings.BrowserAcceleratorKeysEnabled = value);
+        AddToggle(pageRows, "Page context menus", "Show the WebView2 context menu when you right-click a page, including Inspect.",
+            settings => settings.DefaultContextMenusEnabled, (settings, value) => settings.DefaultContextMenusEnabled = value);
+        AddToggle(pageRows, "JavaScript dialogs", "Show alert, confirm, and prompt dialogs from pages.",
+            settings => settings.ScriptDialogsEnabled, (settings, value) => settings.ScriptDialogsEnabled = value);
+        AddToggle(pageRows, "Built-in error pages", "Show the engine error page when a page fails to load.",
+            settings => settings.BuiltInErrorPageEnabled, (settings, value) => settings.BuiltInErrorPageEnabled = value);
+        AddToggle(pageRows, "JavaScript", "Allow pages to run JavaScript. Applies to new page loads.",
+            settings => settings.ScriptEnabled, (settings, value) => settings.ScriptEnabled = value);
+        AddToggle(pageRows, "Web messages", "Allow pages to send messages to PBrowser. The keyboard shortcut and media features use these messages.",
+            settings => settings.WebMessageEnabled, (settings, value) => settings.WebMessageEnabled = value);
+        AddToggle(pageRows, "Pinch zoom", "Let touch gestures zoom the page.",
+            settings => settings.PinchZoomEnabled, (settings, value) => settings.PinchZoomEnabled = value);
+        AddToggle(pageRows, "Zoom control", "Allow page zoom with Ctrl+plus, Ctrl+minus, and Ctrl+0.",
+            settings => settings.ZoomControlEnabled, (settings, value) => settings.ZoomControlEnabled = value);
+        AddToggle(pageRows, "Swipe navigation", "Let touch swipes go back and forward.",
+            settings => settings.SwipeNavigationEnabled, (settings, value) => settings.SwipeNavigationEnabled = value);
+        AddToggle(pageRows, "Status bar inside pages", "Show the WebView2 link status bar when you hover over a link.",
+            settings => settings.StatusBarEnabled, (settings, value) => settings.StatusBarEnabled = value);
+        AddToggle(pageRows, "Non-client region support", "Let pages use the app-region CSS style for draggable page areas. Applies to new page loads.",
+            settings => settings.NonClientRegionSupportEnabled, (settings, value) => settings.NonClientRegionSupportEnabled = value);
+        panel.Children.Add(Group("Page behavior", pageRows.ToArray()));
+
+        var formRows = new List<UIElement>();
+        AddToggle(formRows, "General autofill", "Save and fill form entries such as names, addresses, and emails.",
+            settings => settings.GeneralAutofillEnabled, (settings, value) => settings.GeneralAutofillEnabled = value);
+        AddToggle(formRows, "Password autosave", "Offer to save passwords that you type on pages.",
+            settings => settings.PasswordAutosaveEnabled, (settings, value) => settings.PasswordAutosaveEnabled = value);
+        AddToggle(formRows, "SmartScreen", "Check pages and downloads against Microsoft Defender SmartScreen.",
+            settings => settings.ReputationCheckingRequired, (settings, value) => settings.ReputationCheckingRequired = value);
+        AddToggle(formRows, "Service worker WebView APIs", "Give the profile's new service workers access to the chrome.webview APIs.",
+            settings => settings.ServiceWorkerWebViewApisEnabled, (settings, value) => settings.ServiceWorkerWebViewApisEnabled = value);
+        panel.Children.Add(Group("Forms and security", formRows.ToArray()));
+
+        var devRows = new List<UIElement>();
+        AddToggle(devRows, "Developer tools", "Allow developer tools to open from F12, Ctrl+Shift+J, the menu, and the page context menu.",
+            settings => settings.DevToolsEnabled, (settings, value) => settings.DevToolsEnabled = value);
+        AddToggle(devRows, "Host objects", "Allow pages to access host objects added by the app. PBrowser does not add host objects.",
+            settings => settings.HostObjectsAllowed, (settings, value) => settings.HostObjectsAllowed = value);
+        panel.Children.Add(Group("Developer", devRows.ToArray()));
+
+        panel.Children.Add(Fluent.Caption("Page flags apply to open web tabs as soon as you change them, except flags that say they apply to new page loads. Engine flags apply after PBrowser restarts. To open this page again, type pbrowser://flags in the address bar.", wrap: true));
         return panel;
     }
 
@@ -1236,6 +1325,17 @@ public sealed class SettingsPage : UserControl
             if (_loading) return;
             var value = _disableHardwareAccelerationToggle.IsOn;
             await SaveAsync(settings => settings.DisableHardwareAcceleration = value);
+        };
+        _trackingPreventionCombo.SelectionChanged += async (_, _) =>
+        {
+            if (_loading || _trackingPreventionCombo.SelectedItem is not string level) return;
+            await SaveAsync(settings => settings.TrackingPreventionLevel = level);
+        };
+        _scrollBarStyleCombo.SelectionChanged += async (_, _) =>
+        {
+            if (_loading || _scrollBarStyleCombo.SelectedItem is not string style) return;
+            var value = style == "Fluent overlay" ? "FluentOverlay" : "Default";
+            await SaveAsync(settings => settings.ScrollBarStyle = value);
         };
         _accentModeCombo.SelectionChanged += async (_, _) =>
         {
