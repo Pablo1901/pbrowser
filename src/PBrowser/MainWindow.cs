@@ -1750,6 +1750,7 @@ public sealed partial class MainWindow : Window
         _isClosing = true;
         RemoveDevToolsHook();
         CloseDockedDevTools(closeWindow: false);
+        DisposeFullScreenCursor();
         RemoveWindowFrameSubclass();
         _sessionTimer?.Stop();
         _memorySaverTimer?.Stop();

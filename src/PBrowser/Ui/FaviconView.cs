@@ -13,6 +13,11 @@ namespace PBrowser.Ui;
 /// </summary>
 public sealed class FaviconView : UserControl
 {
+    // Decoded favicons are shared so a new list row shows a cached icon at once
+    // instead of flashing the fallback tile and decoding the image again.
+    private static readonly Dictionary<(string Path, int DecodeWidth), BitmapImage> DecodedIcons = new();
+    private const int MaxDecodedIcons = 512;
+
     private readonly Grid _host = new();
     private readonly Image _image;
     private Border? _fallback;
@@ -80,18 +85,42 @@ public sealed class FaviconView : UserControl
     {
         try
         {
-            var bitmap = new BitmapImage { DecodePixelWidth = Math.Max(16, (int)Math.Round(size * 2)) };
-            bitmap.UriSource = new Uri(Path.GetFullPath(path));
+            var fullPath = Path.GetFullPath(path);
+            var decodeWidth = Math.Max(16, (int)Math.Round(size * 2));
+            var key = (fullPath, decodeWidth);
+            if (DecodedIcons.TryGetValue(key, out var loaded))
+            {
+                ShowIcon(loaded);
+                return true;
+            }
+
+            var bitmap = new BitmapImage { DecodePixelWidth = decodeWidth };
+            bitmap.ImageOpened += (_, _) =>
+            {
+                if (DecodedIcons.Count >= MaxDecodedIcons)
+                    DecodedIcons.Clear();
+                DecodedIcons[key] = bitmap;
+                // Show the image only after it is decoded, so the fallback
+                // tile stays visible until then.
+                if (ReferenceEquals(_image.Source, bitmap))
+                    ShowIcon(bitmap);
+            };
             _image.Source = bitmap;
-            _image.Visibility = Visibility.Visible;
-            if (_fallback is not null)
-                _fallback.Visibility = Visibility.Collapsed;
+            bitmap.UriSource = new Uri(fullPath);
             return true;
         }
         catch
         {
             return false;
         }
+    }
+
+    private void ShowIcon(BitmapImage bitmap)
+    {
+        _image.Source = bitmap;
+        _image.Visibility = Visibility.Visible;
+        if (_fallback is not null)
+            _fallback.Visibility = Visibility.Collapsed;
     }
 
     private async Task LoadAsync(FaviconStore store, string url, int request, double size)

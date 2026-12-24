@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.Web.WebView2.Core;
+using PBrowser.Controls;
 using PBrowser.Core.Models;
 using PBrowser.Core.Services;
 using PBrowser.Dialogs;
@@ -93,7 +94,7 @@ public sealed partial class MainWindow
         if (_isClosing || !_tabs.Contains(tab))
             throw new OperationCanceledException();
 
-        var webView = new WebView2
+        var webView = new PBrowserWebView
         {
             Visibility = Visibility.Collapsed,
             HorizontalAlignment = HorizontalAlignment.Stretch,

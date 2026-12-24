@@ -26,6 +26,18 @@ public sealed partial class MainWindow
         public string? Query { get; init; }
     }
 
+    private sealed class SuggestionRow
+    {
+        public required ListViewItem Item { get; init; }
+        public required FrameworkElement Icon { get; set; }
+        public required TextBlock TitleBlock { get; init; }
+        public required TextBlock SubtitleBlock { get; init; }
+        public required TextBlock TagBlock { get; init; }
+        public required SuggestionItem Suggestion { get; set; }
+        public required string IconKey { get; set; }
+    }
+
+    private readonly List<SuggestionRow> _suggestionRows = new();
     private string _omniboxInput = "";
     private string _autofillTyped = "";
     private string _autofillText = "";
@@ -254,76 +266,46 @@ public sealed partial class MainWindow
     private void RenderSuggestionList()
     {
         // The first list of a typing session animates in. Later updates while
-        // the popup stays open must replace rows without an animation.
-        var animateItems = !_suggestionsOpenedOnce && !_suggestionAnimationsStopped;
+        // the popup stays open replace rows without an animation.
         if (_suggestionsOpenedOnce)
             StopSuggestionAnimations();
 
-        _suggestionsList.Items.Clear();
         _suggestionIndex = -1;
+        if (_suggestionsList.SelectedIndex != -1)
+            _suggestionsList.SelectedIndex = -1;
 
         if (_suggestions.Count == 0)
         {
+            _suggestionRows.Clear();
+            _suggestionsList.Items.Clear();
             if (_suggestionsPopup.IsOpen)
                 _suggestionsPopup.IsOpen = false;
             return;
         }
 
-        foreach (var suggestion in _suggestions)
+        // Update rows in place while the popup stays open. Clearing and
+        // rebuilding every row on each keystroke makes the icons flash.
+        for (var i = 0; i < _suggestions.Count; i++)
         {
-            var content = new Grid { ColumnSpacing = 10, Padding = new Thickness(8, 7, 10, 7) };
-            content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
-            content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            FrameworkElement icon;
-            if (!string.IsNullOrEmpty(suggestion.Url) && UrlHelper.IsHttpUrl(suggestion.Url))
+            var suggestion = _suggestions[i];
+            if (i < _suggestionRows.Count)
             {
-                var favicon = new FaviconView(18);
-                favicon.SetSite(suggestion.Title, suggestion.Url!);
-                icon = favicon;
+                var row = _suggestionRows[i];
+                if (!SameSuggestion(row.Suggestion, suggestion))
+                    UpdateSuggestionRow(row, suggestion);
             }
             else
             {
-                icon = Fluent.Icon(suggestion.Glyph, 15, Palette.TextSecondary);
+                var row = CreateSuggestionRow(suggestion);
+                _suggestionRows.Add(row);
+                _suggestionsList.Items.Add(row.Item);
             }
-            Grid.SetColumn(icon, 0);
-            content.Children.Add(icon);
-
-            var stack = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
-            stack.Children.Add(Fluent.Text(suggestion.Title, 13, Microsoft.UI.Text.FontWeights.Normal, Palette.TextPrimary, ellipsis: true));
-            stack.Children.Add(Fluent.Caption(suggestion.Subtitle, ellipsis: true));
-            Grid.SetColumn(stack, 1);
-            content.Children.Add(stack);
-
-            if (!string.IsNullOrEmpty(suggestion.Tag))
-            {
-                var tag = Fluent.Caption(suggestion.Tag);
-                tag.VerticalAlignment = VerticalAlignment.Center;
-                Grid.SetColumn(tag, 2);
-                content.Children.Add(tag);
-            }
-
-            var item = new ListViewItem
-            {
-                Content = content,
-                Tag = suggestion,
-                IsTabStop = false,
-                Padding = new Thickness(0),
-                MinHeight = 0,
-                CornerRadius = new CornerRadius(6),
-                HorizontalContentAlignment = HorizontalAlignment.Stretch
-            };
-            if (!animateItems)
-                item.ContentTransitions = new TransitionCollection();
-            // Open the suggestion on a single mouse click, even if the list
-            // item already handled the input event.
-            item.AddHandler(UIElement.TappedEvent, new TappedEventHandler((_, e) =>
-            {
-                e.Handled = true;
-                AcceptSuggestion(suggestion);
-            }), true);
-            _suggestionsList.Items.Add(item);
+        }
+        while (_suggestionRows.Count > _suggestions.Count)
+        {
+            var last = _suggestionRows.Count - 1;
+            _suggestionRows.RemoveAt(last);
+            _suggestionsList.Items.RemoveAt(last);
         }
 
         _suggestionsBorder.RequestedTheme = _root.RequestedTheme;
@@ -337,12 +319,124 @@ public sealed partial class MainWindow
         ApplyAutofillForInput(_omniboxInput);
     }
 
+    private static bool SameSuggestion(SuggestionItem a, SuggestionItem b) =>
+        string.Equals(a.Title, b.Title, StringComparison.Ordinal) &&
+        string.Equals(a.Subtitle, b.Subtitle, StringComparison.Ordinal) &&
+        string.Equals(a.Glyph, b.Glyph, StringComparison.Ordinal) &&
+        string.Equals(a.Tag, b.Tag, StringComparison.Ordinal) &&
+        string.Equals(a.Url, b.Url, StringComparison.Ordinal) &&
+        string.Equals(a.Query, b.Query, StringComparison.Ordinal);
+
+    private static string SuggestionIconKey(SuggestionItem suggestion) =>
+        !string.IsNullOrEmpty(suggestion.Url) && UrlHelper.IsHttpUrl(suggestion.Url)
+            ? "url:" + suggestion.Url
+            : "glyph:" + suggestion.Glyph;
+
+    private static FrameworkElement CreateSuggestionIcon(SuggestionItem suggestion)
+    {
+        if (!string.IsNullOrEmpty(suggestion.Url) && UrlHelper.IsHttpUrl(suggestion.Url))
+        {
+            var favicon = new FaviconView(18);
+            favicon.SetSite(suggestion.Title, suggestion.Url!);
+            return favicon;
+        }
+        return Fluent.Icon(suggestion.Glyph, 15, Palette.TextSecondary);
+    }
+
+    private SuggestionRow CreateSuggestionRow(SuggestionItem suggestion)
+    {
+        var content = new Grid { ColumnSpacing = 10, Padding = new Thickness(8, 7, 10, 7) };
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var icon = CreateSuggestionIcon(suggestion);
+        Grid.SetColumn(icon, 0);
+        content.Children.Add(icon);
+
+        var title = Fluent.Text(suggestion.Title, 13, Microsoft.UI.Text.FontWeights.Normal, Palette.TextPrimary, ellipsis: true);
+        var subtitle = Fluent.Caption(suggestion.Subtitle, ellipsis: true);
+        var stack = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+        stack.Children.Add(title);
+        stack.Children.Add(subtitle);
+        Grid.SetColumn(stack, 1);
+        content.Children.Add(stack);
+
+        var tag = Fluent.Caption(suggestion.Tag);
+        tag.VerticalAlignment = VerticalAlignment.Center;
+        tag.Visibility = string.IsNullOrEmpty(suggestion.Tag) ? Visibility.Collapsed : Visibility.Visible;
+        Grid.SetColumn(tag, 2);
+        content.Children.Add(tag);
+
+        var item = new ListViewItem
+        {
+            Content = content,
+            Tag = suggestion,
+            IsTabStop = false,
+            Padding = new Thickness(0),
+            MinHeight = 0,
+            CornerRadius = new CornerRadius(6),
+            HorizontalContentAlignment = HorizontalAlignment.Stretch
+        };
+        if (_suggestionsOpenedOnce)
+            item.ContentTransitions = new TransitionCollection();
+
+        var row = new SuggestionRow
+        {
+            Item = item,
+            Icon = icon,
+            TitleBlock = title,
+            SubtitleBlock = subtitle,
+            TagBlock = tag,
+            Suggestion = suggestion,
+            IconKey = SuggestionIconKey(suggestion)
+        };
+
+        // Open the suggestion on a single mouse click, even if the list item
+        // already handled the input event. Read the row so reused rows accept
+        // their current suggestion.
+        item.AddHandler(UIElement.TappedEvent, new TappedEventHandler((_, e) =>
+        {
+            e.Handled = true;
+            AcceptSuggestion(row.Suggestion);
+        }), true);
+        return row;
+    }
+
+    private static void UpdateSuggestionRow(SuggestionRow row, SuggestionItem suggestion)
+    {
+        var iconKey = SuggestionIconKey(suggestion);
+        if (!string.Equals(row.IconKey, iconKey, StringComparison.Ordinal) &&
+            row.Item.Content is Grid content)
+        {
+            content.Children.Remove(row.Icon);
+            var icon = CreateSuggestionIcon(suggestion);
+            Grid.SetColumn(icon, 0);
+            content.Children.Insert(0, icon);
+            row.Icon = icon;
+            row.IconKey = iconKey;
+        }
+        if (row.TitleBlock.Text != suggestion.Title)
+            row.TitleBlock.Text = suggestion.Title;
+        if (row.SubtitleBlock.Text != suggestion.Subtitle)
+            row.SubtitleBlock.Text = suggestion.Subtitle;
+        if (row.TagBlock.Text != suggestion.Tag)
+            row.TagBlock.Text = suggestion.Tag;
+        var tagVisibility = string.IsNullOrEmpty(suggestion.Tag) ? Visibility.Collapsed : Visibility.Visible;
+        if (row.TagBlock.Visibility != tagVisibility)
+            row.TagBlock.Visibility = tagVisibility;
+        row.Suggestion = suggestion;
+        row.Item.Tag = suggestion;
+    }
+
     private void StopSuggestionAnimations()
     {
         if (_suggestionAnimationsStopped)
             return;
         _suggestionDefaultTransitions ??= _suggestionsList.ItemContainerTransitions;
         _suggestionsList.ItemContainerTransitions = new TransitionCollection();
+        foreach (var row in _suggestionRows)
+            row.Item.ContentTransitions = new TransitionCollection();
         _suggestionAnimationsStopped = true;
     }
 
@@ -798,6 +892,7 @@ public sealed partial class MainWindow
     private void CloseSuggestions()
     {
         _suggestions.Clear();
+        _suggestionRows.Clear();
         _suggestionsList.Items.Clear();
         _suggestionIndex = -1;
         _omniboxInput = "";

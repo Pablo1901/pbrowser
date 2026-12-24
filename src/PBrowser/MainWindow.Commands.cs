@@ -164,7 +164,10 @@ public sealed partial class MainWindow
     {
         var target = _userFullScreen || _webFullScreen;
         if (target == _isFullScreen)
+        {
+            UpdateFullScreenCursorWatcher();
             return;
+        }
         try
         {
             AppWindow.SetPresenter(target ? Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen : Microsoft.UI.Windowing.AppWindowPresenterKind.Overlapped);
@@ -178,6 +181,7 @@ public sealed partial class MainWindow
         ApplyPageFrame();
         RefreshBookmarksBar();
         UpdateStatusBar();
+        UpdateFullScreenCursorWatcher();
     }
 
     private void UpdateChromeVisibility()
@@ -203,6 +207,11 @@ public sealed partial class MainWindow
 
     private void InitializeKeyboardAccelerators()
     {
+        // Window-level accelerators must not add an automatic tooltip to the
+        // root panel. Otherwise hovering the window background shows the first
+        // shortcut (Ctrl+T) in a stray tooltip.
+        _root.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
+
         void Add(VirtualKey key, VirtualKeyModifiers modifiers, Action action)
         {
             var accelerator = new KeyboardAccelerator
@@ -275,6 +284,10 @@ public sealed partial class MainWindow
             case "fullscreen": ToggleFullScreen(); break;
             case "devtools": OpenDevTools(); break;
             case "escape":
+                // A fullscreen page element handles Escape itself. Do not turn
+                // on browser full screen when the page leaves video full screen.
+                if (_webFullScreen)
+                    break;
                 if (_isFullScreen) ToggleFullScreen();
                 else if (_findBar.Visibility == Visibility.Visible) HideFindBar();
                 break;
