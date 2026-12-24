@@ -193,7 +193,7 @@ public sealed class AppServices
             var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             if (string.IsNullOrWhiteSpace(profile))
                 profile = Paths.Root;
-            return Path.Combine(profile, "Downloads", "PBrowser");
+            return Path.Combine(profile, "Downloads");
         }
     }
 }

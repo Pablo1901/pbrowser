@@ -1128,6 +1128,18 @@ public sealed partial class MainWindow : Window
         // Match the vertical center of the tab close button (40 px row, 24 px button).
         _newTabButton.Margin = new Thickness(2, 10, 0, 6);
         _newTabButton.VerticalAlignment = VerticalAlignment.Center;
+        // Files can also be dropped on the "+" button to open them in new tabs.
+        _newTabButton.AllowDrop = true;
+        _newTabButton.DragOver += (_, e) =>
+        {
+            if (!e.DataView.Contains(StandardDataFormats.StorageItems))
+                return;
+            e.AcceptedOperation = DataPackageOperation.Copy;
+            e.DragUIOverride.Caption = "Open in new tabs";
+            e.DragUIOverride.IsCaptionVisible = true;
+            e.Handled = true;
+        };
+        _newTabButton.Drop += async (_, e) => await OpenDroppedFilesInNewTabsAsync(e);
         _tabPanel.Children.Add(_newTabButton);
 
         _tabScroll.Content = _tabPanel;

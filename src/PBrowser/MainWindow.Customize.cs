@@ -32,6 +32,8 @@ public sealed partial class MainWindow
     private FrameworkElement? _extensionPopupAnchor;
     private FrameworkElement? _extensionPopupToggleAnchor;
     private DateTimeOffset _extensionPopupToggleAt;
+    private Button? _downloadsToolbarButton;
+    private Button? _downloadsRailButton;
     private FrameworkElement? _downloadsPopupAnchor;
     private FrameworkElement? _downloadsPopupToggleAnchor;
     private DateTimeOffset _downloadsPopupToggleAt;
@@ -130,6 +132,7 @@ public sealed partial class MainWindow
         _toolbarRightItemsPanel.Children.Clear();
         _homeButton = null;
         _extensionsToolbarButton = null;
+        _downloadsToolbarButton = null;
 
         var settings = _services.Settings.Current;
         foreach (var id in settings.ToolbarItems)
@@ -195,6 +198,7 @@ public sealed partial class MainWindow
         _railNewTabButton = null;
         _railSettingsButton = null;
         _extensionsRailButton = null;
+        _downloadsRailButton = null;
 
         _rail.Children.Add(new Border
         {
@@ -375,6 +379,7 @@ public sealed partial class MainWindow
             if (button is not null)
                 OpenDownloadsPopup(button);
         });
+        _downloadsToolbarButton = button;
         return button;
     }
 
@@ -386,6 +391,7 @@ public sealed partial class MainWindow
             if (button is not null)
                 OpenDownloadsPopup(button);
         });
+        _downloadsRailButton = button;
         return button;
     }
 
@@ -918,23 +924,49 @@ public sealed partial class MainWindow
         return elapsed >= TimeSpan.Zero && elapsed < PopupToggleWindow;
     }
 
-    /// <summary>Opens the recent downloads window below the pinned button.</summary>
-    private void OpenDownloadsPopup(FrameworkElement anchor)
+    /// <summary>Opens or re-focuses the downloads window when a download starts.</summary>
+    private void ShowDownloadsPopupForDownload()
     {
         if (_isClosing || _root.XamlRoot is null)
             return;
-        if (_downloadsPopupWindow is not null && ReferenceEquals(_downloadsPopupAnchor, anchor))
+        if (_downloadsPopupWindow is not null)
+        {
+            _downloadsPopupWindow.PlayEntranceAnimation();
+            return;
+        }
+        FrameworkElement? anchor = null;
+        foreach (var candidate in new FrameworkElement?[] { _downloadsToolbarButton, _downloadsRailButton, _menuButton })
+        {
+            if (candidate is not null && candidate.ActualWidth > 0 && candidate.ActualHeight > 0)
+            {
+                anchor = candidate;
+                break;
+            }
+        }
+        anchor ??= _downloadsToolbarButton ?? _downloadsRailButton ?? _menuButton;
+        if (anchor is null)
+            return;
+        OpenDownloadsPopup(anchor, toggle: false);
+    }
+
+    /// <summary>Opens the recent downloads window below the pinned button.</summary>
+    private void OpenDownloadsPopup(FrameworkElement anchor, bool toggle = true)
+    {
+        if (_isClosing || _root.XamlRoot is null)
+            return;
+        if (toggle && _downloadsPopupWindow is not null && ReferenceEquals(_downloadsPopupAnchor, anchor))
         {
             CloseDownloadsPopup();
             _downloadsPopupToggleAnchor = null;
             return;
         }
-        if (IsRecentPopupToggle(anchor, _downloadsPopupToggleAnchor, _downloadsPopupToggleAt))
+        if (toggle && IsRecentPopupToggle(anchor, _downloadsPopupToggleAnchor, _downloadsPopupToggleAt))
         {
             _downloadsPopupToggleAnchor = null;
             return;
         }
-        _downloadsPopupToggleAnchor = null;
+        if (toggle)
+            _downloadsPopupToggleAnchor = null;
         CloseDownloadsPopup();
         try
         {
@@ -966,6 +998,7 @@ public sealed partial class MainWindow
                 }
             };
             popup.Activate();
+            popup.PlayEntranceAnimation();
         }
         catch (Exception ex)
         {

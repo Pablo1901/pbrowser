@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Foundation;
+using Windows.Storage;
 using Windows.UI;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using PBrowser.Core.Models;
@@ -268,6 +269,12 @@ public sealed partial class MainWindow
             tab.IsHovered = false;
             UpdateTabStripAppearance();
         };
+        // Files dragged from File Explorer or another app can be dropped on a
+        // tab to open them in that tab. The tab highlights while a file is over it.
+        root.AllowDrop = true;
+        root.DragOver += (_, e) => OnTabFileDragOver(tab, e);
+        root.DragLeave += (_, _) => ClearTabFileDragOver(tab);
+        root.Drop += async (_, e) => await OnTabFileDropAsync(tab, e);
         // handledEventsToo keeps the wheel-click shortcut working when the
         // click lands on a child that already handled the pointer press.
         root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
@@ -306,6 +313,94 @@ public sealed partial class MainWindow
         // The new-tab "+" button is always the last child of the strip.
         var insertIndex = Math.Max(0, _tabPanel.Children.Count - 1);
         _tabPanel.Children.Insert(insertIndex, root);
+    }
+
+    // ------------------------------------------------------------------
+    // File drops on tabs
+    // ------------------------------------------------------------------
+
+    private static bool HasDroppedFiles(DragEventArgs e) =>
+        e.DataView.Contains(StandardDataFormats.StorageItems);
+
+    private void OnTabFileDragOver(BrowserTab tab, DragEventArgs e)
+    {
+        if (!HasDroppedFiles(e))
+            return;
+        e.AcceptedOperation = DataPackageOperation.Copy;
+        e.DragUIOverride.Caption = "Open in this tab";
+        e.DragUIOverride.IsCaptionVisible = true;
+        e.Handled = true;
+        if (!tab.IsFileDragOver)
+        {
+            tab.IsFileDragOver = true;
+            UpdateTabStripAppearance();
+        }
+    }
+
+    private void ClearTabFileDragOver(BrowserTab tab)
+    {
+        if (!tab.IsFileDragOver)
+            return;
+        tab.IsFileDragOver = false;
+        UpdateTabStripAppearance();
+    }
+
+    private async Task OnTabFileDropAsync(BrowserTab tab, DragEventArgs e)
+    {
+        if (!HasDroppedFiles(e))
+            return;
+        e.Handled = true;
+        ClearTabFileDragOver(tab);
+        var paths = await GetDroppedFilePathsAsync(e.DataView);
+        if (paths.Count == 0 || !_tabs.Contains(tab))
+            return;
+
+        CloseHub();
+        ActivateTab(tab, focusAddress: false);
+        _ = NavigateInTabAsync(tab, ToFileUri(paths[0]));
+        for (var i = 1; i < paths.Count; i++)
+            OpenNewTab(ToFileUri(paths[i]), background: true);
+    }
+
+    private async Task OpenDroppedFilesInNewTabsAsync(DragEventArgs e)
+    {
+        if (!HasDroppedFiles(e))
+            return;
+        e.Handled = true;
+        var paths = await GetDroppedFilePathsAsync(e.DataView);
+        for (var i = 0; i < paths.Count; i++)
+            OpenNewTab(ToFileUri(paths[i]), background: i < paths.Count - 1);
+    }
+
+    private static async Task<List<string>> GetDroppedFilePathsAsync(DataPackageView view)
+    {
+        var paths = new List<string>();
+        try
+        {
+            var items = await view.GetStorageItemsAsync();
+            foreach (var item in items)
+            {
+                if (item is StorageFile file && !string.IsNullOrWhiteSpace(file.Path))
+                    paths.Add(file.Path);
+            }
+        }
+        catch
+        {
+            // Ignore drops that cannot be read as files.
+        }
+        return paths;
+    }
+
+    private static string ToFileUri(string path)
+    {
+        try
+        {
+            return new Uri(Path.GetFullPath(path)).AbsoluteUri;
+        }
+        catch
+        {
+            return path;
+        }
     }
 
     private static LinearGradientBrush CreateTabTitleBrush(SolidColorBrush source)
@@ -411,9 +506,9 @@ public sealed partial class MainWindow
                 continue;
 
             var active = ReferenceEquals(tab, _activeTab);
-            var highlighted = active || tab.IsHovered;
-            tab.Root.Background = active ? Palette.TabActive : tab.IsHovered ? Palette.TabHover : _transparentBrush;
-            tab.Root.BorderBrush = active ? Palette.TabStroke : _transparentBrush;
+            var highlighted = active || tab.IsHovered || tab.IsFileDragOver;
+            tab.Root.Background = active ? Palette.TabActive : tab.IsHovered || tab.IsFileDragOver ? Palette.TabHover : _transparentBrush;
+            tab.Root.BorderBrush = tab.IsFileDragOver ? Palette.AccentText : active ? Palette.TabStroke : _transparentBrush;
 
             if (tab.TabIcon is not null)
                 tab.TabIcon.Foreground = highlighted ? Palette.TextPrimary : Palette.TextSecondary;

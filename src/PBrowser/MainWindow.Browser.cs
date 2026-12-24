@@ -974,8 +974,8 @@ public sealed partial class MainWindow
         operation.BytesReceivedChanged += (_, _) => OnDownloadBytesChanged(record.Id, operation);
 
         _ = PersistDownloadAsync(record);
+        ShowDownloadsPopupForDownload();
         UpdateDownloadUi(record.Clone());
-        NotifyUnlessPrompt($"Download started: {record.FileName}", NoticeKind.Informational);
     }
 
     private static string SanitizeFileName(string name)
@@ -1046,7 +1046,6 @@ public sealed partial class MainWindow
             ReleaseFinishedDownloadHosts();
             _ = PersistDownloadAsync(active.Record);
             UpdateDownloadUi(active.Record.Clone());
-            NotifyUnlessPrompt($"Download complete: {active.Record.FileName}", NoticeKind.Success);
         }
         else if (operation.State == CoreWebView2DownloadState.Interrupted)
         {
@@ -1068,7 +1067,11 @@ public sealed partial class MainWindow
     {
         try
         {
-            await _services.Downloads.UpdateAsync(record.Clone());
+            var copy = record.Clone();
+            // A new download is not in the store yet, so UpdateAsync returns
+            // false for it. Add it so the downloads list and popup can find it.
+            if (!await _services.Downloads.UpdateAsync(copy))
+                await _services.Downloads.AddAsync(copy);
         }
         catch { }
     }

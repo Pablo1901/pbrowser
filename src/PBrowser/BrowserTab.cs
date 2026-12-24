@@ -42,6 +42,7 @@ public sealed class BrowserTab
     public Button? CloseButton { get; set; }
     public Button? MuteButton { get; set; }
     public bool IsHovered { get; set; }
+    public bool IsFileDragOver { get; set; }
     public string? FaviconUri { get; set; }
     public int FaviconVersion { get; set; }
     public bool FaviconResolutionStarted { get; set; }

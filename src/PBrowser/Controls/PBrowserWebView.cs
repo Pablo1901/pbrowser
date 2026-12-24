@@ -10,6 +10,14 @@ namespace PBrowser.Controls;
 /// </summary>
 public sealed class PBrowserWebView : WebView2
 {
+    public PBrowserWebView()
+    {
+        // WinUI WebView2 does not accept files dragged from File Explorer, or
+        // drop them into page file inputs and drop zones, unless XAML drop is
+        // enabled on the control.
+        AllowDrop = true;
+    }
+
     public InputCursor? CursorOverride
     {
         get => ProtectedCursor;

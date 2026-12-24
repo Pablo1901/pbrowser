@@ -44,6 +44,8 @@ public sealed partial class MainWindow
     private int _autofillSuggestionIndex = -1;
     private int _selectionVersion;
     private string? _pendingTypedInput;
+    private string? _pendingSuggestionInput;
+    private bool _suggestionUpdateQueued;
     private bool _suggestionsOpenedOnce;
     private bool _suggestionAnimationsStopped;
     private TransitionCollection? _suggestionDefaultTransitions;
@@ -115,6 +117,7 @@ public sealed partial class MainWindow
         _addressBar.LostFocus += (_, _) =>
         {
             _addressBarUserEditing = false;
+            _pendingSuggestionInput = null;
             _addressBarHost.BorderBrush = Palette.TabStroke;
             _addressBarHost.Background = Palette.InputFill;
             if (!_suggestionsPopup.IsOpen)
@@ -167,7 +170,36 @@ public sealed partial class MainWindow
         ResetAutofillState();
         if (!string.Equals(_addressBar.Text, typed, StringComparison.Ordinal))
             SetAddressBarText(typed, typed.Length, 0);
-        ShowSuggestionsForInput(typed);
+        // TextChanging can arrive while the visual tree is locked (for example
+        // during layout). Only update text and selection here; showing the
+        // popup or changing list items can crash. Do that after this event.
+        QueueSuggestionUpdate(typed);
+    }
+
+    /// <summary>Coalesces suggestion updates and runs them after TextChanging.</summary>
+    private void QueueSuggestionUpdate(string text)
+    {
+        _pendingSuggestionInput = text ?? "";
+        if (_suggestionUpdateQueued)
+            return;
+        var queue = _addressBar.DispatcherQueue;
+        if (queue is null)
+            return;
+        _suggestionUpdateQueued = true;
+        if (!queue.TryEnqueue(FlushSuggestionUpdate))
+            _suggestionUpdateQueued = false;
+    }
+
+    private void FlushSuggestionUpdate()
+    {
+        _suggestionUpdateQueued = false;
+        var text = _pendingSuggestionInput;
+        _pendingSuggestionInput = null;
+        if (text is null || _isClosing)
+            return;
+        if (_addressBar.FocusState == FocusState.Unfocused && !_addressBarUserEditing)
+            return;
+        ShowSuggestionsForInput(text);
     }
 
     /// <summary>
@@ -291,68 +323,87 @@ public sealed partial class MainWindow
 
     private async void ShowSuggestionsForInput(string text)
     {
-        _omniboxInput = text ?? "";
-        var items = BuildSuggestions(_omniboxInput);
-        _suggestions.Clear();
-        _suggestions.AddRange(items);
-        RenderSuggestionList();
-
-        _suggestionsCts?.Cancel();
-        _suggestionsCts?.Dispose();
-        _suggestionsCts = null;
-
-        var query = _omniboxInput.Trim();
-        if (query.Length < 2 || LooksLikeUrlInput(query))
-            return;
-
-        var cts = new CancellationTokenSource();
-        _suggestionsCts = cts;
         try
         {
-            // Wait for a short pause in typing before calling the search engine.
-            await Task.Delay(120, cts.Token);
-            var fetched = await FetchSearchSuggestionsAsync(query, cts.Token);
-            if (cts.IsCancellationRequested || fetched.Count == 0)
+            _omniboxInput = text ?? "";
+            var items = BuildSuggestions(_omniboxInput);
+            _suggestions.Clear();
+            _suggestions.AddRange(items);
+            RenderSuggestionList();
+
+            // Cancel the older request. Do not dispose it here: its own task
+            // still uses its token and disposes it when that task ends.
+            var previous = _suggestionsCts;
+            _suggestionsCts = null;
+            try { previous?.Cancel(); } catch { }
+
+            var query = _omniboxInput.Trim();
+            if (query.Length < 2 || LooksLikeUrlInput(query))
                 return;
-            if (!string.Equals((_omniboxInput ?? "").Trim(), query, StringComparison.Ordinal))
-                return;
-            // Do not swap the list while arrow keys are previewing a suggestion.
-            // An inline preview is fine: the list still belongs to the typed text.
-            var currentText = _addressBar.Text ?? "";
-            var showingInlinePreview = _autofillText.Length > 0 &&
-                string.Equals(currentText, _autofillText, StringComparison.Ordinal) &&
-                string.Equals(_autofillTyped, _omniboxInput, StringComparison.Ordinal);
-            if (!string.Equals(currentText, _omniboxInput, StringComparison.Ordinal) && !showingInlinePreview)
-                return;
-            var seen = new HashSet<string>(_suggestions.Select(s => s.Title), StringComparer.OrdinalIgnoreCase);
-            // Real suggestions go before the generic "Search for" row so the
-            // first proposal is the one Enter uses.
-            var insertAt = _suggestions.FindIndex(s =>
-                s.Url is null && s.Query is not null && s.Title.StartsWith("Search for ", StringComparison.Ordinal));
-            if (insertAt < 0)
-                insertAt = _suggestions.Count;
-            foreach (var suggestion in fetched)
+
+            var cts = new CancellationTokenSource();
+            _suggestionsCts = cts;
+            var token = cts.Token;
+            try
             {
-                if (_suggestions.Count >= 12)
-                    break;
-                if (seen.Add(suggestion))
+                // Wait for a short pause in typing before calling the search engine.
+                await Task.Delay(120, token);
+                var fetched = await FetchSearchSuggestionsAsync(query, token);
+                if (token.IsCancellationRequested || fetched.Count == 0)
+                    return;
+                if (!ReferenceEquals(_suggestionsCts, cts))
+                    return;
+                if (!string.Equals((_omniboxInput ?? "").Trim(), query, StringComparison.Ordinal))
+                    return;
+                // Do not swap the list while arrow keys are previewing a suggestion.
+                // An inline preview is fine: the list still belongs to the typed text.
+                var currentText = _addressBar.Text ?? "";
+                var showingInlinePreview = _autofillText.Length > 0 &&
+                    string.Equals(currentText, _autofillText, StringComparison.Ordinal) &&
+                    string.Equals(_autofillTyped, _omniboxInput, StringComparison.Ordinal);
+                if (!string.Equals(currentText, _omniboxInput, StringComparison.Ordinal) && !showingInlinePreview)
+                    return;
+                var seen = new HashSet<string>(_suggestions.Select(s => s.Title), StringComparer.OrdinalIgnoreCase);
+                // Real suggestions go before the generic "Search for" row so the
+                // first proposal is the one Enter uses.
+                var insertAt = _suggestions.FindIndex(s =>
+                    s.Url is null && s.Query is not null && s.Title.StartsWith("Search for ", StringComparison.Ordinal));
+                if (insertAt < 0)
+                    insertAt = _suggestions.Count;
+                foreach (var suggestion in fetched)
                 {
-                    _suggestions.Insert(insertAt++, new SuggestionItem
+                    if (_suggestions.Count >= 12)
+                        break;
+                    if (seen.Add(suggestion))
                     {
-                        Title = suggestion,
-                        Subtitle = "Search suggestion",
-                        Glyph = "\uE721",
-                        Tag = "Search",
-                        Query = suggestion
-                    });
+                        _suggestions.Insert(insertAt++, new SuggestionItem
+                        {
+                            Title = suggestion,
+                            Subtitle = "Search suggestion",
+                            Glyph = "\uE721",
+                            Tag = "Search",
+                            Query = suggestion
+                        });
+                    }
                 }
+                if (!token.IsCancellationRequested)
+                    RenderSuggestionList();
             }
-            if (!cts.IsCancellationRequested)
-                RenderSuggestionList();
+            catch (OperationCanceledException)
+            {
+                // A newer keystroke replaced this request.
+            }
+            finally
+            {
+                if (ReferenceEquals(_suggestionsCts, cts))
+                    _suggestionsCts = null;
+                cts.Dispose();
+            }
         }
-        catch (OperationCanceledException)
+        catch (Exception ex)
         {
-            // A newer keystroke replaced this request.
+            // An async void handler must not let a failure close the browser.
+            CrashReporter.Report("Omnibox suggestions", ex);
         }
     }
 
@@ -1054,6 +1105,10 @@ public sealed partial class MainWindow
 
     private void CloseSuggestions()
     {
+        _pendingSuggestionInput = null;
+        var cts = _suggestionsCts;
+        _suggestionsCts = null;
+        try { cts?.Cancel(); } catch { }
         _suggestions.Clear();
         _suggestionRows.Clear();
         _suggestionsList.Items.Clear();

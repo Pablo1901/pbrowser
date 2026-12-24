@@ -4,6 +4,8 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using PBrowser.Core.Models;
 using PBrowser.Core.Services;
 using PBrowser.Ui;
@@ -121,6 +123,53 @@ public sealed class DownloadsPopupWindow : Window
             }
             _shown = true;
         };
+    }
+
+    /// <summary>Plays a short fade and slide so the window catches the eye.</summary>
+    public void PlayEntranceAnimation()
+    {
+        if (!_root.IsLoaded)
+        {
+            void OnLoaded(object sender, RoutedEventArgs e)
+            {
+                _root.Loaded -= OnLoaded;
+                StartEntranceAnimation();
+            }
+            _root.Loaded += OnLoaded;
+            return;
+        }
+        StartEntranceAnimation();
+    }
+
+    private void StartEntranceAnimation()
+    {
+        if (_root.RenderTransform is not TranslateTransform transform)
+        {
+            transform = new TranslateTransform();
+            _root.RenderTransform = transform;
+        }
+        try
+        {
+            _root.Opacity = 0;
+            transform.Y = -10;
+            var duration = new Duration(TimeSpan.FromMilliseconds(190));
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            var storyboard = new Storyboard();
+            var fade = new DoubleAnimation { From = 0, To = 1, Duration = duration, EasingFunction = ease };
+            Storyboard.SetTarget(fade, _root);
+            Storyboard.SetTargetProperty(fade, "Opacity");
+            var slide = new DoubleAnimation { From = -10, To = 0, Duration = duration, EasingFunction = ease };
+            Storyboard.SetTarget(slide, transform);
+            Storyboard.SetTargetProperty(slide, "Y");
+            storyboard.Children.Add(fade);
+            storyboard.Children.Add(slide);
+            storyboard.Begin();
+        }
+        catch
+        {
+            _root.Opacity = 1;
+            transform.Y = 0;
+        }
     }
 
     /// <summary>Updates a recent item in place while a download is running.</summary>
