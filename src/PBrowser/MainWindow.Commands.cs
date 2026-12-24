@@ -177,13 +177,7 @@ public sealed partial class MainWindow
     {
         var target = _userFullScreen || _webFullScreen;
         if (target == _isFullScreen)
-        {
-            UpdateChromeVisibility();
-            ApplyPageFrame();
-            RefreshBookmarksBar();
-            UpdateStatusBar();
             return;
-        }
         try
         {
             AppWindow.SetPresenter(target ? Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen : Microsoft.UI.Windowing.AppWindowPresenterKind.Overlapped);
@@ -201,10 +195,14 @@ public sealed partial class MainWindow
 
     private void UpdateChromeVisibility()
     {
-        _topChrome.Visibility = _isFullScreen ? Visibility.Collapsed : Visibility.Visible;
-        _rail.Visibility = !_services.Settings.Current.ShowSidebar || (_isFullScreen && _openHub is null)
+        var topVisibility = _isFullScreen ? Visibility.Collapsed : Visibility.Visible;
+        if (_topChrome.Visibility != topVisibility)
+            _topChrome.Visibility = topVisibility;
+        var railVisibility = !_services.Settings.Current.ShowSidebar || (_isFullScreen && _openHub is null)
             ? Visibility.Collapsed
             : Visibility.Visible;
+        if (_rail.Visibility != railVisibility)
+            _rail.Visibility = railVisibility;
         UpdateStripHost();
         // The title-bar strip is hidden in full screen, so its passthrough holes
         // must not stay behind.
@@ -480,7 +478,9 @@ public sealed partial class MainWindow
         var show = _isFullScreen
             ? _findBar.Visibility == Visibility.Visible
             : anyVisible;
-        _stripHost.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        var visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (_stripHost.Visibility != visibility)
+            _stripHost.Visibility = visibility;
     }
 
     // ------------------------------------------------------------------

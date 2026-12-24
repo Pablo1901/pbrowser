@@ -80,6 +80,10 @@ public sealed class NewTabView : UserControl
     private int _quickLimit = 8;
     private bool _isPrivate;
     private string _wallpaperPath = "";
+    private string? _quickSignature;
+    private string? _recentSignature;
+    private string? _newsSignature;
+    private bool? _wallpaperScrimDark;
 
     private bool _weatherLoaded;
     private string _weatherCacheKey = "";
@@ -399,8 +403,10 @@ public sealed class NewTabView : UserControl
         var show = !isPrivate && settings.NewTabWallpaperEnabled && !string.IsNullOrWhiteSpace(path) && File.Exists(path);
         if (!show)
         {
-            _wallpaper.Visibility = Visibility.Collapsed;
-            _wallpaperScrim.Visibility = Visibility.Collapsed;
+            if (_wallpaper.Visibility != Visibility.Collapsed)
+                _wallpaper.Visibility = Visibility.Collapsed;
+            if (_wallpaperScrim.Visibility != Visibility.Collapsed)
+                _wallpaperScrim.Visibility = Visibility.Collapsed;
             if (_wallpaper.Source is not null)
             {
                 _wallpaper.Source = null;
@@ -424,12 +430,18 @@ public sealed class NewTabView : UserControl
             }
         }
 
-        _wallpaper.Visibility = Visibility.Visible;
-        _wallpaperScrim.Visibility = Visibility.Visible;
+        if (_wallpaper.Visibility != Visibility.Visible)
+            _wallpaper.Visibility = Visibility.Visible;
+        if (_wallpaperScrim.Visibility != Visibility.Visible)
+            _wallpaperScrim.Visibility = Visibility.Visible;
         // A theme-aware scrim keeps the text and cards readable on every image.
-        _wallpaperScrim.Background = new SolidColorBrush(Palette.IsDark
-            ? Color.FromArgb(148, 0, 0, 0)
-            : Color.FromArgb(176, 255, 255, 255));
+        if (_wallpaperScrimDark != Palette.IsDark)
+        {
+            _wallpaperScrimDark = Palette.IsDark;
+            _wallpaperScrim.Background = new SolidColorBrush(Palette.IsDark
+                ? Color.FromArgb(148, 0, 0, 0)
+                : Color.FromArgb(176, 255, 255, 255));
+        }
     }
 
     // ------------------------------------------------------------------
@@ -449,11 +461,13 @@ public sealed class NewTabView : UserControl
         var settings = _services.Settings.Current;
         if (isPrivate || !settings.NewTabShowWeather)
         {
-            _weatherBlock.Visibility = Visibility.Collapsed;
+            if (_weatherBlock.Visibility != Visibility.Collapsed)
+                _weatherBlock.Visibility = Visibility.Collapsed;
             return;
         }
 
-        _weatherBlock.Visibility = Visibility.Visible;
+        if (_weatherBlock.Visibility != Visibility.Visible)
+            _weatherBlock.Visibility = Visibility.Visible;
         var key = CurrentWeatherKey();
         if (key.Length == 0)
         {
@@ -560,11 +574,13 @@ public sealed class NewTabView : UserControl
         var settings = _services.Settings.Current;
         if (isPrivate || !settings.NewTabShowNews)
         {
-            _newsBlock.Visibility = Visibility.Collapsed;
+            if (_newsBlock.Visibility != Visibility.Collapsed)
+                _newsBlock.Visibility = Visibility.Collapsed;
             return;
         }
 
-        _newsBlock.Visibility = Visibility.Visible;
+        if (_newsBlock.Visibility != Visibility.Visible)
+            _newsBlock.Visibility = Visibility.Visible;
         if (_newsCache.Count > 0 && DateTimeOffset.UtcNow - _newsCacheAt < TimeSpan.FromMinutes(15))
         {
             RenderNews(_newsCache);
@@ -607,6 +623,17 @@ public sealed class NewTabView : UserControl
 
     private void RenderNews(IReadOnlyList<NewsItem> items)
     {
+        var signature = string.Join("\u001e", items.Select(i =>
+            i.Title + "\u001f" + i.Link + "\u001f" + i.ImageUrl + "\u001f" + i.Source + "\u001f" + i.PublishedAt?.UtcDateTime.Ticks));
+        if (string.Equals(signature, _newsSignature, StringComparison.Ordinal))
+        {
+            if (_newsStatus.Visibility != Visibility.Collapsed)
+                _newsStatus.Visibility = Visibility.Collapsed;
+            if (_newsList.Visibility != Visibility.Visible)
+                _newsList.Visibility = Visibility.Visible;
+            return;
+        }
+        _newsSignature = signature;
         _newsList.Children.Clear();
         foreach (var item in items)
         {
@@ -745,11 +772,21 @@ public sealed class NewTabView : UserControl
 
     private void RenderQuickLinks()
     {
+        var show = _services.Settings.Current.NewTabShowQuickLinks;
+        var signature = (show ? "1" : "0") + "|" + _linkColumns + "|" + _quickLimit + "|" + (_isPrivate ? "1" : "0") + "|" +
+            string.Join("\u001e", _quickLinks.Select(l => l.Title + "\u001f" + l.Url));
+        if (string.Equals(signature, _quickSignature, StringComparison.Ordinal))
+        {
+            if (!show && _quickBlock.Visibility != Visibility.Collapsed)
+                _quickBlock.Visibility = Visibility.Collapsed;
+            return;
+        }
+        _quickSignature = signature;
         _quickGrid.Children.Clear();
         _quickGrid.ColumnDefinitions.Clear();
         _quickGrid.RowDefinitions.Clear();
 
-        if (!_services.Settings.Current.NewTabShowQuickLinks)
+        if (!show)
         {
             _quickBlock.Visibility = Visibility.Collapsed;
             return;
@@ -778,14 +815,30 @@ public sealed class NewTabView : UserControl
 
     private void RenderRecent(bool isPrivate)
     {
-        _recentList.Children.Clear();
         if (isPrivate || !_services.Settings.Current.NewTabShowRecent)
         {
-            _recentBlock.Visibility = Visibility.Collapsed;
+            if (_recentSignature != "0")
+            {
+                _recentSignature = "0";
+                _recentList.Children.Clear();
+            }
+            if (_recentBlock.Visibility != Visibility.Collapsed)
+                _recentBlock.Visibility = Visibility.Collapsed;
             return;
         }
 
         var recent = _services.History.Recent(4);
+        var signature = "1|" + string.Join("\u001e",
+            recent.Select(r => r.Id + "\u001f" + r.Title + "\u001f" + r.Url + "\u001f" + r.VisitedAt.UtcDateTime.Ticks));
+        if (string.Equals(signature, _recentSignature, StringComparison.Ordinal))
+        {
+            var visibility = recent.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            if (_recentBlock.Visibility != visibility)
+                _recentBlock.Visibility = visibility;
+            return;
+        }
+        _recentSignature = signature;
+        _recentList.Children.Clear();
         if (recent.Count == 0)
         {
             _recentBlock.Visibility = Visibility.Collapsed;

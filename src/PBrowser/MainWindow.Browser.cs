@@ -1047,6 +1047,7 @@ public sealed partial class MainWindow
     /// <summary>Closes the hidden extension host so the next call uses the active profile.</summary>
     private void ResetExtensionHost()
     {
+        CloseExtensionPopup();
         if (_extensionHostWebView is not null)
         {
             try
@@ -1066,7 +1067,21 @@ public sealed partial class MainWindow
         var profile = await GetExtensionProfileAsync();
         var extensions = await profile.GetBrowserExtensionsAsync();
         return extensions
-            .Select(e => new BrowserExtensionItem(e.Id, string.IsNullOrWhiteSpace(e.Name) ? e.Id : e.Name, e.IsEnabled))
+            .Select(e =>
+            {
+                var folder = ExtensionManifest.FindInstalledFolder(
+                    _services.Paths.ExtensionsFolder,
+                    e.Id,
+                    _services.ExtensionFolders.GetFolder(e.Id));
+                var iconPath = folder is null ? "" : ExtensionManifest.ReadIconPath(folder, 48);
+                var accessSummary = folder is null ? "" : ExtensionManifest.ReadAccessSummary(folder);
+                return new BrowserExtensionItem(
+                    e.Id,
+                    string.IsNullOrWhiteSpace(e.Name) ? e.Id : e.Name,
+                    e.IsEnabled,
+                    iconPath,
+                    accessSummary);
+            })
             .ToList();
     }
 

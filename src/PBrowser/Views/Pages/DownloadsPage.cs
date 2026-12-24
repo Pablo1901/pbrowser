@@ -14,6 +14,7 @@ public sealed class DownloadsPage : UserControl
     private readonly StackPanel _listPanel = new() { Spacing = 6 };
     private readonly TextBlock _countText = Fluent.Caption("");
     private readonly Dictionary<string, DownloadRow> _rows = new();
+    private string? _listSignature;
 
     public DownloadsPage(HubContext context)
     {
@@ -60,11 +61,18 @@ public sealed class DownloadsPage : UserControl
 
     public void Refresh()
     {
+        var items = _context.Services.Downloads.Items;
+        var countText = items.Count == 0 ? "" : $"{items.Count} download{(items.Count == 1 ? "" : "s")}";
+        if (_countText.Text != countText)
+            _countText.Text = countText;
+        var signature = items.Count + "\u001e" + string.Join("\u001e",
+            items.Select(d => d.Id + "\u001f" + d.State + "\u001f" + d.FileName + "\u001f" + d.Url + "\u001f" + d.BytesReceived + "\u001f" + d.TotalBytes));
+        if (string.Equals(signature, _listSignature, StringComparison.Ordinal))
+            return;
+        _listSignature = signature;
+
         _rows.Clear();
         _listPanel.Children.Clear();
-        var items = _context.Services.Downloads.Items;
-        _countText.Text = items.Count == 0 ? "" : $"{items.Count} download{(items.Count == 1 ? "" : "s")}";
-
         if (items.Count == 0)
         {
             var folder = Fluent.SecondaryButton("Open downloads folder", (_, _) => OpenDownloadsFolder(), glyph: "\uE8B7");

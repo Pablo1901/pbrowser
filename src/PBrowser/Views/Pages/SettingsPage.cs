@@ -117,6 +117,9 @@ public sealed class SettingsPage : UserControl
     private bool _loading;
     private bool _checkingUpdates;
     private bool _checkingAppUpdates;
+    private bool _hasLoaded;
+    private SettingsSection? _currentSection;
+    private string? _profilesSignature;
 
     public SettingsPage(HubContext context)
     {
@@ -201,7 +204,6 @@ public sealed class SettingsPage : UserControl
 
         Content = Build();
         WireEvents();
-        ShowSection(SettingsSection.Profiles);
     }
 
     /// <summary>Raised when the user picks a different category in the left column.</summary>
@@ -210,18 +212,25 @@ public sealed class SettingsPage : UserControl
     /// <summary>Shows one category in the right pane and updates the selected item in the left column.</summary>
     public void ShowSection(SettingsSection section)
     {
-        foreach (var pair in _sectionPanels)
-            pair.Value.Visibility = pair.Key == section ? Visibility.Visible : Visibility.Collapsed;
-
-        foreach (var pair in _navButtons)
+        var wasVisible = Visibility == Visibility.Visible;
+        var changed = _currentSection != section;
+        _currentSection = section;
+        if (changed)
         {
-            var selected = pair.Key == section;
-            pair.Value.Button.Background = selected ? Palette.AccentSubtle : _transparentBrush;
-            pair.Value.Icon.Foreground = selected ? Palette.AccentText : Palette.TextSecondary;
-            pair.Value.Label.Foreground = selected ? Palette.AccentText : Palette.TextPrimary;
-            pair.Value.Label.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
+            foreach (var pair in _sectionPanels)
+                pair.Value.Visibility = pair.Key == section ? Visibility.Visible : Visibility.Collapsed;
+
+            foreach (var pair in _navButtons)
+            {
+                var selected = pair.Key == section;
+                pair.Value.Button.Background = selected ? Palette.AccentSubtle : _transparentBrush;
+                pair.Value.Icon.Foreground = selected ? Palette.AccentText : Palette.TextSecondary;
+                pair.Value.Label.Foreground = selected ? Palette.AccentText : Palette.TextPrimary;
+                pair.Value.Label.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
+            }
         }
-        Refresh();
+        if (changed || !_hasLoaded || !wasVisible)
+            Refresh();
         if (section == SettingsSection.Import && !_importLoading)
             _ = ScanBrowsersAsync();
     }
@@ -230,6 +239,7 @@ public sealed class SettingsPage : UserControl
     {
         if (_loading || _profilesPanel is null)
             return;
+        _hasLoaded = true;
         _loading = true;
         try
         {
@@ -240,18 +250,27 @@ public sealed class SettingsPage : UserControl
             _autoUpdateToggle.IsOn = settings.AutoUpdateChromium;
             _autoUpdateAppToggle.IsOn = settings.AutoUpdateApp;
 
-            _themeCombo.SelectedItem = settings.Theme;
-            _accentModeCombo.SelectedItem = settings.UseSystemAccentColor ? "System" : "Custom";
-            _accentColorBox.Text = settings.AccentColor;
+            if (!Equals(_themeCombo.SelectedItem, settings.Theme))
+                _themeCombo.SelectedItem = settings.Theme;
+            var accentMode = settings.UseSystemAccentColor ? "System" : "Custom";
+            if (!Equals(_accentModeCombo.SelectedItem, accentMode))
+                _accentModeCombo.SelectedItem = accentMode;
+            if (_accentColorBox.Text != settings.AccentColor)
+                _accentColorBox.Text = settings.AccentColor;
             _accentColorBox.IsEnabled = !settings.UseSystemAccentColor;
-            _colorPicker.Color = ParseHexColor(settings.AccentColor);
+            var accentColor = ParseHexColor(settings.AccentColor);
+            if (!_colorPicker.Color.Equals(accentColor))
+                _colorPicker.Color = accentColor;
             _colorPicker.IsEnabled = !settings.UseSystemAccentColor;
-            _customColourPanel.Visibility = settings.UseSystemAccentColor ? Visibility.Collapsed : Visibility.Visible;
+            var customVisibility = settings.UseSystemAccentColor ? Visibility.Collapsed : Visibility.Visible;
+            if (_customColourPanel.Visibility != customVisibility)
+                _customColourPanel.Visibility = customVisibility;
             _materialToggle.IsOn = settings.UseMica;
             _pageFrameToggle.IsOn = settings.ShowPageFrame;
             _bookmarksToggle.IsOn = settings.ShowBookmarksBar;
             _sidebarToggle.IsOn = settings.ShowSidebar;
-            _sidebarPositionCombo.SelectedItem = settings.SidebarPosition;
+            if (!Equals(_sidebarPositionCombo.SelectedItem, settings.SidebarPosition))
+                _sidebarPositionCombo.SelectedItem = settings.SidebarPosition;
             _backdropText.Text = "Active material: " + _context.GetBackdropStatus();
 
             foreach (var (radio, engine) in _engineRadios)
@@ -260,10 +279,13 @@ public sealed class SettingsPage : UserControl
             _startupNewTabRadio.IsChecked = settings.StartupBehavior == BrowserSettings.StartupNewTab;
             _startupContinueRadio.IsChecked = settings.StartupBehavior == BrowserSettings.StartupContinue;
             _startupOpenPageRadio.IsChecked = settings.StartupBehavior == BrowserSettings.StartupOpenPage;
-            _startupUrlBox.Text = settings.StartupUrl;
+            if (_startupUrlBox.Text != settings.StartupUrl)
+                _startupUrlBox.Text = settings.StartupUrl;
             _startupUrlBox.IsEnabled = settings.StartupBehavior == BrowserSettings.StartupOpenPage;
 
-            _languageCombo.SelectedIndex = LanguageIndex(settings.PreferredLanguage);
+            var languageIndex = LanguageIndex(settings.PreferredLanguage);
+            if (_languageCombo.SelectedIndex != languageIndex)
+                _languageCombo.SelectedIndex = languageIndex;
 
             _forceDarkModeToggle.IsOn = settings.ForceDarkMode;
             _disableHardwareAccelerationToggle.IsOn = settings.DisableHardwareAcceleration;
@@ -522,14 +544,21 @@ public sealed class SettingsPage : UserControl
 
     private void RefreshProfiles()
     {
-        _profilesPanel.Children.Clear();
         var settings = _context.Services.Settings.Current;
+        var canAdd = settings.Profiles.Count < BrowserSettings.MaxProfiles;
+        if (_addProfileButton.IsEnabled != canAdd)
+            _addProfileButton.IsEnabled = canAdd;
+        var signature = settings.ActiveProfileId + "|" + string.Join("\u001f",
+            settings.Profiles.Select(p => p.Id + "~" + p.Name + "~" + p.ColorIndex));
+        if (string.Equals(signature, _profilesSignature, StringComparison.Ordinal))
+            return;
+        _profilesSignature = signature;
+        _profilesPanel.Children.Clear();
         foreach (var profile in settings.Profiles)
         {
             var active = profile.Id.Equals(settings.ActiveProfileId, StringComparison.OrdinalIgnoreCase);
             _profilesPanel.Children.Add(Fluent.Card(BuildProfileRow(profile, active, settings.Profiles.Count), padding: 0, radius: 10));
         }
-        _addProfileButton.IsEnabled = settings.Profiles.Count < BrowserSettings.MaxProfiles;
     }
 
     private UIElement BuildProfileRow(BrowserProfile profile, bool active, int count)

@@ -2,6 +2,7 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using PBrowser.Core.Services;
 using PBrowser.Dialogs;
 using PBrowser.Ui;
@@ -26,6 +27,8 @@ public sealed class ExtensionsPage : UserControl
     private int _loadRequest;
     private bool _settingStoreFromLink;
     private bool _installingStore;
+    private bool _hasLoaded;
+    private string? _listSignature;
 
     public ExtensionsPage(HubContext context)
     {
@@ -174,14 +177,23 @@ public sealed class ExtensionsPage : UserControl
     private async Task LoadAsync()
     {
         var request = ++_loadRequest;
-        _countText.Text = "Loading…";
+        if (!_hasLoaded)
+            _countText.Text = "Loading…";
         try
         {
             var extensions = await _context.GetExtensionsAsync();
             if (request != _loadRequest)
                 return;
 
-            _countText.Text = extensions.Count == 0 ? "" : $"{extensions.Count} extension{(extensions.Count == 1 ? "" : "s")}";
+            var signature = string.Join("\u001e",
+                extensions.Select(e => e.Id + "\u001f" + e.Name + "\u001f" + e.IsEnabled + "\u001f" + e.IconPath + "\u001f" + e.AccessSummary));
+            if (_hasLoaded && string.Equals(signature, _listSignature, StringComparison.Ordinal))
+                return;
+            _hasLoaded = true;
+            _listSignature = signature;
+            var countText = extensions.Count == 0 ? "" : $"{extensions.Count} extension{(extensions.Count == 1 ? "" : "s")}";
+            if (_countText.Text != countText)
+                _countText.Text = countText;
             _listPanel.Children.Clear();
             _listPanel.Children.Add(_storeCard);
             _listPanel.Children.Add(BuildInfoBanner());
@@ -204,6 +216,8 @@ public sealed class ExtensionsPage : UserControl
         {
             if (request != _loadRequest)
                 return;
+            _hasLoaded = false;
+            _listSignature = null;
             _countText.Text = "";
             _listPanel.Children.Clear();
             _listPanel.Children.Add(_storeCard);
@@ -227,12 +241,62 @@ public sealed class ExtensionsPage : UserControl
         grid.Children.Add(icon);
 
         var text = Fluent.Text(
-            "Extensions run through the Chromium-based WebView2 engine and are installed in the active profile. The WebView2 engine does not draw its own extension popups. Use the Extensions button on the toolbar or sidebar to open an extension's popup or options page in a new tab. Use the gear button on an extension to open its settings. Extensions that need a Chrome or Edge sign-in may not work.",
+            "Extensions run through the Chromium-based WebView2 engine and are installed in the active profile. Use the Extensions button on the toolbar or sidebar to open an extension's popup in a small window below the button, or pin an extension to the toolbar or sidebar. Use the gear button on an extension to open its settings in a new tab. Extensions that need a Chrome or Edge sign-in may not work.",
             12, null, Palette.TextSecondary, wrap: true);
         Grid.SetColumn(text, 1);
         grid.Children.Add(text);
 
         return Fluent.Card(grid, padding: 12, background: Palette.AccentSubtle, border: Palette.CardStroke);
+    }
+
+    private static Grid CreateExtensionIcon(string iconPath)
+    {
+        var host = new Grid { Width = 36, Height = 36, VerticalAlignment = VerticalAlignment.Center };
+        var fallback = new Border
+        {
+            Width = 36,
+            Height = 36,
+            CornerRadius = new CornerRadius(8),
+            Background = Palette.AccentSubtle,
+            Visibility = Visibility.Collapsed,
+            Child = Fluent.Icon("\uEA86", 17, Palette.AccentText)
+        };
+        host.Children.Add(fallback);
+
+        if (!string.IsNullOrWhiteSpace(iconPath))
+        {
+            try
+            {
+                if (File.Exists(iconPath))
+                {
+                    var bitmap = new BitmapImage { DecodePixelWidth = 64 };
+                    bitmap.UriSource = new Uri(Path.GetFullPath(iconPath));
+                    var image = new Image
+                    {
+                        Width = 32,
+                        Height = 32,
+                        Stretch = Stretch.Uniform,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Source = bitmap
+                    };
+                    image.ImageFailed += (_, _) =>
+                    {
+                        image.Visibility = Visibility.Collapsed;
+                        fallback.Visibility = Visibility.Visible;
+                    };
+                    host.Children.Add(image);
+                    return host;
+                }
+            }
+            catch
+            {
+                // Use the puzzle piece tile when the icon file cannot be read.
+            }
+        }
+
+        fallback.Visibility = Visibility.Visible;
+        return host;
     }
 
     private Border CreateRow(BrowserExtensionItem extension)
@@ -242,17 +306,9 @@ public sealed class ExtensionsPage : UserControl
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var tile = new Border
-        {
-            Width = 36,
-            Height = 36,
-            CornerRadius = new CornerRadius(8),
-            Background = Palette.AccentSubtle,
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = Fluent.Icon("\uEA86", 17, Palette.AccentText)
-        };
-        Grid.SetColumn(tile, 0);
-        grid.Children.Add(tile);
+        var icon = CreateExtensionIcon(extension.IconPath);
+        Grid.SetColumn(icon, 0);
+        grid.Children.Add(icon);
 
         var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         text.Children.Add(Fluent.Text(extension.Name, 14, FontWeights.SemiBold, Palette.TextPrimary, ellipsis: true));

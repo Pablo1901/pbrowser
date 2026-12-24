@@ -605,6 +605,179 @@ public static class ExtensionManifest
     }
 
     /// <summary>
+    /// Finds the best icon file for <paramref name="preferredSize"/> in the
+    /// extension folder. Reads the manifest "icons" map and the action
+    /// default_icon entries. Returns an empty string when no icon file is found.
+    /// </summary>
+    public static string ReadIconPath(string extensionFolder, int preferredSize = 48)
+    {
+        try
+        {
+            var path = Path.Combine(extensionFolder, "manifest.json");
+            if (!File.Exists(path))
+                return "";
+            using var document = JsonDocument.Parse(File.ReadAllText(path), new JsonDocumentOptions
+            {
+                CommentHandling = JsonCommentHandling.Skip,
+                AllowTrailingCommas = true
+            });
+            var root = document.RootElement;
+            var candidates = new List<(int Size, string Path)>();
+            AddIconCandidates(root, "icons", candidates);
+            foreach (var action in new[] { "action", "browser_action", "page_action", "sidebar_action" })
+            {
+                if (root.TryGetProperty(action, out var section) && section.ValueKind == JsonValueKind.Object)
+                    AddIconCandidates(section, "default_icon", candidates);
+            }
+
+            var rootFolder = Path.GetFullPath(extensionFolder);
+            var rootPrefix = rootFolder.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            var best = "";
+            var bestScore = int.MaxValue;
+            foreach (var candidate in candidates)
+            {
+                var relative = NormalizeIconPath(candidate.Path);
+                if (relative.Length == 0)
+                    continue;
+                string full;
+                try
+                {
+                    full = Path.GetFullPath(Path.Combine(rootFolder, relative.Replace('/', Path.DirectorySeparatorChar)));
+                }
+                catch
+                {
+                    continue;
+                }
+                if (!full.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase) || !File.Exists(full))
+                    continue;
+                if (Path.GetExtension(full).Equals(".svg", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                var size = candidate.Size > 0 ? candidate.Size : preferredSize;
+                var score = size >= preferredSize ? size - preferredSize : 100 + (preferredSize - size);
+                if (score < bestScore)
+                {
+                    bestScore = score;
+                    best = full;
+                }
+            }
+            return best;
+        }
+        catch
+        {
+            return "";
+        }
+    }
+
+    private static void AddIconCandidates(JsonElement parent, string property, List<(int Size, string Path)> candidates)
+    {
+        if (!parent.TryGetProperty(property, out var field))
+            return;
+        if (field.ValueKind == JsonValueKind.String)
+        {
+            var single = field.GetString() ?? "";
+            if (single.Length > 0)
+                candidates.Add((0, single));
+            return;
+        }
+        if (field.ValueKind != JsonValueKind.Object)
+            return;
+        foreach (var entry in field.EnumerateObject())
+        {
+            if (entry.Value.ValueKind != JsonValueKind.String)
+                continue;
+            var value = entry.Value.GetString() ?? "";
+            if (value.Length == 0)
+                continue;
+            var size = 0;
+            if (!int.TryParse(entry.Name, NumberStyles.Integer, CultureInfo.InvariantCulture, out size) || size < 0)
+                size = 0;
+            candidates.Add((size, value));
+        }
+    }
+
+    private static string NormalizeIconPath(string? raw)
+    {
+        var text = (raw ?? "").Trim().Replace('\\', '/');
+        if (text.Length == 0 || text.Length > 512)
+            return "";
+        if (text.Contains("://", StringComparison.Ordinal) || text.StartsWith('/'))
+            return "";
+        var segments = text.Split('/');
+        foreach (var segment in segments)
+        {
+            if (segment.Length == 0 || segment == "." || segment == "..")
+                return "";
+            foreach (var ch in segment)
+            {
+                if (ch < 32 || ch is ':' or '?' or '#' or '"' or '<' or '>' or '|' or '*')
+                    return "";
+            }
+        }
+        return string.Join('/', segments);
+    }
+
+    /// <summary>
+    /// Returns a short site-access summary for the extension, based on its
+    /// content script matches and host permissions.
+    /// </summary>
+    public static string ReadAccessSummary(string extensionFolder)
+    {
+        try
+        {
+            var path = Path.Combine(extensionFolder, "manifest.json");
+            if (!File.Exists(path))
+                return "";
+            using var document = JsonDocument.Parse(File.ReadAllText(path), new JsonDocumentOptions
+            {
+                CommentHandling = JsonCommentHandling.Skip,
+                AllowTrailingCommas = true
+            });
+            var root = document.RootElement;
+            var broad = false;
+            var any = false;
+            CheckAccessArray(root, "host_permissions", ref broad, ref any);
+            CheckAccessArray(root, "permissions", ref broad, ref any);
+            if (root.TryGetProperty("content_scripts", out var scripts) && scripts.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var script in scripts.EnumerateArray())
+                {
+                    if (script.ValueKind == JsonValueKind.Object)
+                        CheckAccessArray(script, "matches", ref broad, ref any);
+                }
+            }
+            return broad ? "Allowed on all sites" : any ? "Allowed on matching sites" : "No access needed";
+        }
+        catch
+        {
+            return "";
+        }
+    }
+
+    private static void CheckAccessArray(JsonElement parent, string property, ref bool broad, ref bool any)
+    {
+        if (!parent.TryGetProperty(property, out var field) || field.ValueKind != JsonValueKind.Array)
+            return;
+        foreach (var item in field.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.String)
+                continue;
+            var pattern = (item.GetString() ?? "").Trim();
+            if (pattern.Length == 0)
+                continue;
+            if (pattern is "<all_urls>" or "*://*/*" or "http://*/*" or "https://*/*")
+            {
+                broad = true;
+                any = true;
+            }
+            else if (pattern.Contains("://", StringComparison.Ordinal))
+            {
+                any = true;
+            }
+        }
+    }
+
+    /// <summary>
     /// Returns the chrome-extension URL that opens the extension's popup, or its
     /// options page when it has no popup, or its side panel page. Returns null
     /// when the extension has none of these pages.

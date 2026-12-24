@@ -57,16 +57,20 @@ public static class Palette
     /// <summary>Reads the Windows accent colour. Call on the UI thread.</summary>
     public static void RefreshAccent()
     {
+        var next = AccentColor;
         try
         {
             var settings = new UISettings();
             var color = settings.GetColorValue(UIColorType.Accent);
-            AccentColor = Color.FromArgb(255, color.R, color.G, color.B);
+            next = Color.FromArgb(255, color.R, color.G, color.B);
         }
         catch
         {
             // Keep the default accent when the system colour cannot be read.
         }
+        if (next.Equals(AccentColor))
+            return;
+        AccentColor = next;
         ApplyColors();
         Changed?.Invoke();
     }
@@ -94,11 +98,14 @@ public static class Palette
             RefreshAccent();
             return;
         }
-        AccentColor = Color.FromArgb(
+        var next = Color.FromArgb(
             (byte)((parsed >> 24) & 0xFF),
             (byte)((parsed >> 16) & 0xFF),
             (byte)((parsed >> 8) & 0xFF),
             (byte)(parsed & 0xFF));
+        if (next.Equals(AccentColor))
+            return;
+        AccentColor = next;
         ApplyColors();
         Changed?.Invoke();
     }

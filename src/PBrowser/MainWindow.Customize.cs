@@ -1,10 +1,14 @@
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Media.Imaging;
 using PBrowser.Core.Models;
 using PBrowser.Core.Services;
 using PBrowser.Ui;
 using PBrowser.Views;
+using Windows.Foundation;
+using Windows.Graphics;
 using HubSection = PBrowser.Views.HubSection;
 
 namespace PBrowser;
@@ -16,6 +20,18 @@ public sealed partial class MainWindow
 {
     private IReadOnlyList<BrowserExtensionItem> _knownExtensions = Array.Empty<BrowserExtensionItem>();
     private bool _loadingExtensionChrome;
+    private Button? _extensionsToolbarButton;
+    private Button? _extensionsRailButton;
+    private Popup? _extensionsPopup;
+    private FrameworkElement? _extensionsPlacement;
+    private ExtensionPinTarget _extensionsTarget;
+    private ExtensionPopupWindow? _extensionPopupWindow;
+
+    private enum ExtensionPinTarget
+    {
+        Toolbar,
+        Sidebar
+    }
     private static readonly (string Id, string Title, string Glyph, string Tooltip, HubSection? Section, bool AllowToolbar)[] ChromeItems =
     {
         (BrowserItemIds.NewTab, "New tab", "\uE710", "New tab (Ctrl+T)", null, false),
@@ -51,7 +67,9 @@ public sealed partial class MainWindow
             settings.ShowSidebar ? "1" : "0",
             settings.SidebarPosition ?? "",
             string.Join(",", settings.ToolbarItems ?? new List<string>()),
-            string.Join(",", settings.SidebarItems ?? new List<string>())
+            string.Join(",", settings.SidebarItems ?? new List<string>()),
+            string.Join(",", settings.PinnedToolbarExtensions ?? new List<string>()),
+            string.Join(",", settings.PinnedSidebarExtensions ?? new List<string>())
         };
         if (settings.PinnedApps is not null)
         {
@@ -98,8 +116,10 @@ public sealed partial class MainWindow
 
         _toolbarItemsPanel.Children.Clear();
         _homeButton = null;
+        _extensionsToolbarButton = null;
 
-        foreach (var id in _services.Settings.Current.ToolbarItems)
+        var settings = _services.Settings.Current;
+        foreach (var id in settings.ToolbarItems)
         {
             var meta = FindChromeItem(id);
             if (meta is null || !meta.Value.AllowToolbar)
@@ -109,6 +129,7 @@ public sealed partial class MainWindow
             if (id == BrowserItemIds.Extensions)
             {
                 button = CreateExtensionsToolbarButton();
+                _extensionsToolbarButton = button;
             }
             else if (id == BrowserItemIds.Home)
             {
@@ -129,6 +150,12 @@ public sealed partial class MainWindow
             }
             _toolbarItemsPanel.Children.Add(button);
         }
+
+        if (settings.PinnedToolbarExtensions is not null)
+        {
+            foreach (var extensionId in settings.PinnedToolbarExtensions)
+                _toolbarItemsPanel.Children.Add(CreatePinnedExtensionToolbarButton(extensionId));
+        }
     }
 
     private void RebuildSidebar()
@@ -142,6 +169,7 @@ public sealed partial class MainWindow
         _railButtons.Clear();
         _railNewTabButton = null;
         _railSettingsButton = null;
+        _extensionsRailButton = null;
 
         _rail.Children.Add(new Border
         {
@@ -184,7 +212,8 @@ public sealed partial class MainWindow
             }
             else if (id == BrowserItemIds.Extensions)
             {
-                items.Children.Add(CreateExtensionsRailButton());
+                _extensionsRailButton = CreateExtensionsRailButton();
+                items.Children.Add(_extensionsRailButton);
             }
             else if (meta.Value.Section is HubSection section)
             {
@@ -196,6 +225,12 @@ public sealed partial class MainWindow
             {
                 items.Children.Add(CreateRailButton(meta.Value.Glyph, meta.Value.Tooltip, GoHome));
             }
+        }
+
+        if (settings.PinnedSidebarExtensions is not null)
+        {
+            foreach (var extensionId in settings.PinnedSidebarExtensions)
+                items.Children.Add(CreatePinnedExtensionRailButton(extensionId));
         }
 
         // The rail itself scrolls when many pinned apps or buttons are shown.
@@ -262,91 +297,441 @@ public sealed partial class MainWindow
     }
 
     // ------------------------------------------------------------------
-    // Extensions menu
+    // Extensions panel, pinned buttons, and popup windows
     // ------------------------------------------------------------------
 
     private string GetExtensionDisplayName(string extensionId)
     {
-        var match = _knownExtensions.FirstOrDefault(e => e.Id.Equals(extensionId, StringComparison.OrdinalIgnoreCase));
+        var match = FindKnownExtension(extensionId);
         return match is not null && !string.IsNullOrWhiteSpace(match.Name) ? match.Name : "Extension";
     }
 
+    private BrowserExtensionItem? FindKnownExtension(string extensionId) =>
+        _knownExtensions.FirstOrDefault(e => e.Id.Equals(extensionId, StringComparison.OrdinalIgnoreCase));
+
+    private BrowserExtensionItem ExtensionOrFallback(string extensionId) =>
+        FindKnownExtension(extensionId) ?? new BrowserExtensionItem(extensionId, "Extension", true);
+
     private Button CreateExtensionsToolbarButton()
     {
-        var button = Fluent.ToolbarButton("\uEA86", "Extensions", (_, _) => { }, 16, null, 36, 34);
-        var flyout = new MenuFlyout();
-        button.Click += (_, _) => ShowExtensionsMenu(flyout, button);
+        Button? button = null;
+        button = Fluent.ToolbarButton("\uEA86", "Extensions", (_, _) =>
+        {
+            if (button is not null)
+                ShowExtensionsPanel(ExtensionPinTarget.Toolbar, button);
+        }, 16, null, 36, 34);
         return button;
     }
 
     private Button CreateExtensionsRailButton()
     {
-        var tile = Fluent.Tile("Extensions", null, 28);
-        var button = new Button
+        Button? button = null;
+        button = CreateRailButton("\uEA86", "Extensions", () =>
         {
-            Content = tile,
-            Width = 40,
-            Height = 40,
-            MinWidth = 0,
-            MinHeight = 0,
-            Padding = new Thickness(0),
-            Background = _transparentBrush,
-            BorderThickness = new Thickness(0),
-            CornerRadius = new CornerRadius(8),
-            HorizontalContentAlignment = HorizontalAlignment.Center,
-            VerticalContentAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Center
-        };
-        ToolTipService.SetToolTip(button, "Extensions");
-        var flyout = new MenuFlyout();
-        button.Click += (_, _) => ShowExtensionsMenu(flyout, button);
+            if (button is not null)
+                ShowExtensionsPanel(ExtensionPinTarget.Sidebar, button);
+        });
         return button;
     }
 
-    private void ShowExtensionsMenu(MenuFlyout flyout, FrameworkElement placement)
+    private static FrameworkElement CreateExtensionButtonIcon(string? iconPath, double size)
     {
-        flyout.Items.Clear();
+        var host = new Grid { Width = size, Height = size };
+        var fallback = Fluent.Icon("\uEA86", Math.Max(12, size - 4), Palette.TextSecondary);
+        host.Children.Add(fallback);
+        if (!string.IsNullOrWhiteSpace(iconPath))
+        {
+            try
+            {
+                if (File.Exists(iconPath))
+                {
+                    var bitmap = new BitmapImage { DecodePixelWidth = Math.Max(32, (int)Math.Round(size * 2)) };
+                    bitmap.UriSource = new Uri(Path.GetFullPath(iconPath));
+                    var image = new Image
+                    {
+                        Width = size,
+                        Height = size,
+                        Stretch = Stretch.Uniform,
+                        Source = bitmap
+                    };
+                    image.ImageFailed += (_, _) =>
+                    {
+                        image.Visibility = Visibility.Collapsed;
+                        fallback.Visibility = Visibility.Visible;
+                    };
+                    fallback.Visibility = Visibility.Collapsed;
+                    host.Children.Add(image);
+                }
+            }
+            catch
+            {
+                // Keep the puzzle piece when the icon file cannot be read.
+            }
+        }
+        return host;
+    }
+
+    private Button CreatePinnedExtensionToolbarButton(string extensionId)
+    {
+        var extension = ExtensionOrFallback(extensionId);
+        var icon = CreateExtensionButtonIcon(extension.IconPath, 18);
+        Button? button = null;
+        button = Fluent.ToolbarButton(icon, extension.Name, (_, _) =>
+        {
+            if (button is not null)
+                OpenExtensionPopup(extensionId, button);
+        }, 36, 34);
+        if (!extension.IsEnabled)
+        {
+            button.Opacity = 0.45;
+            ToolTipService.SetToolTip(button, extension.Name + " (disabled)");
+        }
+        return button;
+    }
+
+    private Button CreatePinnedExtensionRailButton(string extensionId)
+    {
+        var extension = ExtensionOrFallback(extensionId);
+        var icon = CreateExtensionButtonIcon(extension.IconPath, 22);
+        Button? button = null;
+        button = CreateRailButton(icon, extension.Name, () =>
+        {
+            if (button is not null)
+                OpenExtensionPopup(extensionId, button);
+        });
+        if (!extension.IsEnabled)
+        {
+            button.Opacity = 0.45;
+            ToolTipService.SetToolTip(button, extension.Name + " (disabled)");
+        }
+        return button;
+    }
+
+    private void ShowExtensionsPanel(ExtensionPinTarget target, FrameworkElement placement)
+    {
+        if (_isClosing || _root.XamlRoot is null)
+            return;
+        var popup = EnsureExtensionsPopup();
+        if (popup.IsOpen && ReferenceEquals(_extensionsPlacement, placement) && _extensionsTarget == target)
+        {
+            CloseExtensionsPanel();
+            return;
+        }
+        _extensionsTarget = target;
+        _extensionsPlacement = placement;
+        RenderExtensionsPanel();
+        popup.XamlRoot = _root.XamlRoot;
+        popup.IsOpen = true;
+        PositionExtensionsPopup();
+        _ = RefreshPinnedExtensionInfoAsync();
+    }
+
+    private Popup EnsureExtensionsPopup()
+    {
+        if (_extensionsPopup is not null)
+            return _extensionsPopup;
+        var popup = new Popup { IsLightDismissEnabled = true, IsTabStop = false };
+        popup.Closed += (_, _) => { _extensionsPlacement = null; };
+        _root.Children.Add(popup);
+        _extensionsPopup = popup;
+        return popup;
+    }
+
+    private void CloseExtensionsPanel()
+    {
+        _extensionsPlacement = null;
+        if (_extensionsPopup is { IsOpen: true } popup)
+        {
+            try { popup.IsOpen = false; } catch { }
+        }
+    }
+
+    private void RenderExtensionsPanel()
+    {
+        if (_extensionsPopup is null)
+            return;
+        var border = BuildExtensionsPanel(_extensionsTarget);
+        border.RequestedTheme = _root.RequestedTheme;
+        _extensionsPopup.Child = border;
+    }
+
+    private void PositionExtensionsPopup()
+    {
+        if (_extensionsPopup is null || !_extensionsPopup.IsOpen || _extensionsPlacement is null)
+            return;
+        try
+        {
+            if (_root.XamlRoot is null || _extensionsPlacement.ActualWidth <= 0)
+                return;
+            const double panelWidth = 360;
+            var bounds = _extensionsPlacement.TransformToVisual(_root).TransformBounds(
+                new Rect(0, 0, _extensionsPlacement.ActualWidth, _extensionsPlacement.ActualHeight));
+            var maxX = Math.Max(8, _root.ActualWidth - panelWidth - 8);
+            var x = Math.Clamp(bounds.X + bounds.Width / 2 - panelWidth / 2, 8, maxX);
+            _extensionsPopup.XamlRoot = _root.XamlRoot;
+            _extensionsPopup.HorizontalOffset = x;
+            _extensionsPopup.VerticalOffset = bounds.Y + bounds.Height + 6;
+        }
+        catch
+        {
+            // Keep the last popup position.
+        }
+    }
+
+    private Border BuildExtensionsPanel(ExtensionPinTarget target)
+    {
+        var panel = new StackPanel { Spacing = 0 };
+        var header = Fluent.Text("Extensions", 13, FontWeights.SemiBold, Palette.TextPrimary);
+        header.Margin = new Thickness(16, 14, 16, 10);
+        panel.Children.Add(header);
+        panel.Children.Add(Fluent.Divider());
+
+        var list = new StackPanel { Spacing = 0 };
         if (_knownExtensions.Count == 0)
         {
-            flyout.Items.Add(new MenuFlyoutItem { Text = "No extensions installed", IsEnabled = false });
+            var empty = Fluent.Caption("No extensions installed");
+            empty.Margin = new Thickness(16, 14, 16, 16);
+            list.Children.Add(empty);
         }
         else
         {
             foreach (var extension in _knownExtensions)
-            {
-                var item = new MenuFlyoutItem
-                {
-                    Text = extension.IsEnabled ? extension.Name : extension.Name + " (disabled)",
-                    Icon = Fluent.Icon("\uEA86", 14, Palette.TextPrimary),
-                    IsEnabled = extension.IsEnabled
-                };
-                var id = extension.Id;
-                item.Click += (_, _) => OpenExtensionAction(id);
-                flyout.Items.Add(item);
-            }
+                list.Children.Add(CreateExtensionPanelRow(extension, target));
         }
-        flyout.Items.Add(new MenuFlyoutSeparator());
-        var manage = new MenuFlyoutItem { Text = "Manage extensions", Icon = Fluent.Icon("\uE713", 14, Palette.TextPrimary) };
-        manage.Click += (_, _) => OpenHub(HubSection.Extensions);
-        flyout.Items.Add(manage);
-        flyout.ShowAt(placement);
+        var scroll = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollMode = ScrollMode.Auto,
+            MaxHeight = 380,
+            Padding = new Thickness(6, 4, 6, 4),
+            Content = list
+        };
+        panel.Children.Add(scroll);
+        panel.Children.Add(Fluent.Divider());
+        panel.Children.Add(CreateExtensionPanelLink("\uEA86", "Manage extensions", () =>
+        {
+            CloseExtensionsPanel();
+            OpenHub(HubSection.Extensions);
+        }));
+        panel.Children.Add(CreateExtensionPanelLink("\uE719", "Get extensions for Microsoft Edge", () =>
+        {
+            CloseExtensionsPanel();
+            OpenNewTab("https://microsoftedge.microsoft.com/addons/Microsoft-Edge-Extensions-Home", background: false);
+        }));
+
+        return new Border
+        {
+            Width = 360,
+            Background = Palette.PopupBackground,
+            BorderBrush = Palette.CardStroke,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Child = panel
+        };
     }
 
-    /// <summary>
-    /// Opens the extension's popup page, or its options page when it has no
-    /// popup, in a new tab. The WebView2 engine has no popup window API, so the
-    /// page opens as a tab like chrome-extension:// pages in other browsers.
-    /// </summary>
-    private void OpenExtensionAction(string extensionId)
+    private Button CreateExtensionPanelLink(string glyph, string text, Action onClick)
     {
-        var info = _knownExtensions.FirstOrDefault(e => e.Id.Equals(extensionId, StringComparison.OrdinalIgnoreCase));
+        var content = new Grid { ColumnSpacing = 12 };
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var icon = Fluent.Icon(glyph, 16, Palette.TextSecondary);
+        icon.HorizontalAlignment = HorizontalAlignment.Center;
+        content.Children.Add(icon);
+        var label = Fluent.Text(text, 13, FontWeights.Normal, Palette.TextPrimary, ellipsis: true);
+        Grid.SetColumn(label, 1);
+        content.Children.Add(label);
+        var button = new Button
+        {
+            Content = content,
+            Background = _transparentBrush,
+            BorderThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(0),
+            Padding = new Thickness(14, 10, 14, 10),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            MinHeight = 0
+        };
+        button.Click += (_, _) => onClick();
+        return button;
+    }
+
+    private Grid CreateExtensionPanelRow(BrowserExtensionItem extension, ExtensionPinTarget target)
+    {
+        var row = new Grid { ColumnSpacing = 2, Margin = new Thickness(0, 1, 0, 1) };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(34) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(34) });
+
+        var main = new Button
+        {
+            Background = _transparentBrush,
+            BorderThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(10, 7, 8, 7),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            MinHeight = 0
+        };
+        var content = new Grid { ColumnSpacing = 12 };
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(30) });
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var icon = CreateExtensionButtonIcon(extension.IconPath, 30);
+        icon.VerticalAlignment = VerticalAlignment.Center;
+        content.Children.Add(icon);
+        var labels = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+        labels.Children.Add(Fluent.Text(extension.Name, 14, FontWeights.Normal, Palette.TextPrimary, ellipsis: true));
+        var subtitle = !extension.IsEnabled
+            ? "Disabled"
+            : string.IsNullOrWhiteSpace(extension.AccessSummary) ? "Enabled" : extension.AccessSummary;
+        labels.Children.Add(Fluent.Caption(subtitle, ellipsis: true));
+        Grid.SetColumn(labels, 1);
+        content.Children.Add(labels);
+        main.Content = content;
+        main.Click += (_, _) =>
+        {
+            FrameworkElement? anchor = _extensionsPlacement;
+            anchor ??= target == ExtensionPinTarget.Toolbar ? _extensionsToolbarButton : _extensionsRailButton;
+            CloseExtensionsPanel();
+            if (anchor is not null)
+                OpenExtensionPopup(extension.Id, anchor);
+        };
+        Grid.SetColumn(main, 0);
+        row.Children.Add(main);
+
+        var pinned = IsExtensionPinned(extension.Id, target);
+        var targetName = target == ExtensionPinTarget.Toolbar ? "toolbar" : "sidebar";
+        var pinButton = Fluent.IconButton(
+            "\uE718",
+            pinned ? $"Unpin from {targetName}" : $"Pin to {targetName}",
+            async (_, _) => await ToggleExtensionPinnedAsync(extension.Id, target),
+            15, 32, 32, 6,
+            pinned ? Palette.AccentSubtle : null,
+            pinned ? Palette.AccentText : Palette.TextSecondary);
+        Grid.SetColumn(pinButton, 1);
+        row.Children.Add(pinButton);
+
+        Button? moreButton = null;
+        moreButton = Fluent.IconButton("\uE712", "More options", (_, _) =>
+        {
+            if (moreButton is not null)
+                ShowExtensionRowMenu(extension, moreButton);
+        }, 14, 32, 32, 6, null, Palette.TextSecondary);
+        Grid.SetColumn(moreButton, 2);
+        row.Children.Add(moreButton);
+        return row;
+    }
+
+    private void ShowExtensionRowMenu(BrowserExtensionItem extension, FrameworkElement placement)
+    {
+        var menu = new MenuFlyout();
+        var settings = new MenuFlyoutItem
+        {
+            Text = "Extension settings",
+            Icon = Fluent.Icon("\uE713", 14, Palette.TextPrimary),
+            IsEnabled = extension.IsEnabled
+        };
+        settings.Click += (_, _) =>
+        {
+            CloseExtensionsPanel();
+            OpenExtensionSettingsInTab(extension);
+        };
+        menu.Items.Add(settings);
+        var openTab = new MenuFlyoutItem
+        {
+            Text = "Open in a tab",
+            Icon = Fluent.Icon("\uE8A7", 14, Palette.TextPrimary),
+            IsEnabled = extension.IsEnabled
+        };
+        openTab.Click += (_, _) =>
+        {
+            CloseExtensionsPanel();
+            OpenExtensionInTab(extension.Id);
+        };
+        menu.Items.Add(openTab);
+        menu.ShowAt(placement);
+    }
+
+    private bool IsExtensionPinned(string extensionId, ExtensionPinTarget target)
+    {
+        var list = target == ExtensionPinTarget.Toolbar
+            ? _services.Settings.Current.PinnedToolbarExtensions
+            : _services.Settings.Current.PinnedSidebarExtensions;
+        return list.Any(id => id.Equals(extensionId, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private async Task ToggleExtensionPinnedAsync(string extensionId, ExtensionPinTarget target)
+    {
+        try
+        {
+            var updated = SettingsStore.Clone(_services.Settings.Current);
+            var list = target == ExtensionPinTarget.Toolbar
+                ? updated.PinnedToolbarExtensions
+                : updated.PinnedSidebarExtensions;
+            var index = list.FindIndex(id => id.Equals(extensionId, StringComparison.OrdinalIgnoreCase));
+            if (index >= 0)
+            {
+                list.RemoveAt(index);
+            }
+            else
+            {
+                if (list.Count >= BrowserSettings.MaxPinnedExtensions)
+                {
+                    ShowNotice($"You can pin up to {BrowserSettings.MaxPinnedExtensions} extensions to the {target.ToString().ToLowerInvariant()}.", NoticeKind.Warning);
+                    return;
+                }
+                list.Add(extensionId.ToLowerInvariant());
+            }
+            await _services.Settings.SaveAsync(updated);
+            OnSettingsChanged();
+            _extensionsPlacement = target == ExtensionPinTarget.Toolbar
+                ? (_extensionsToolbarButton ?? _extensionsRailButton)
+                : (_extensionsRailButton ?? _extensionsToolbarButton);
+            if (_extensionsPopup is { IsOpen: true })
+            {
+                RenderExtensionsPanel();
+                PositionExtensionsPopup();
+            }
+        }
+        catch (Exception ex)
+        {
+            ShowNotice("Could not update pinned extensions: " + ex.Message, NoticeKind.Error);
+        }
+    }
+
+    private void OpenExtensionSettingsInTab(BrowserExtensionItem extension)
+    {
+        if (!extension.IsEnabled)
+        {
+            ShowNotice($"{extension.Name} is disabled. Enable it to open its settings.", NoticeKind.Informational);
+            return;
+        }
+        var folder = ExtensionManifest.FindInstalledFolder(
+            _services.Paths.ExtensionsFolder,
+            extension.Id,
+            _services.ExtensionFolders.GetFolder(extension.Id));
+        var pages = folder is null ? ExtensionManifest.ExtensionPages.Empty : ExtensionManifest.ReadPages(folder);
+        var page = !string.IsNullOrWhiteSpace(pages.OptionsPage) ? pages.OptionsPage : pages.PopupPage;
+        if (string.IsNullOrWhiteSpace(page) || !ExtensionStoreLinks.IsValidExtensionId(extension.Id))
+        {
+            ShowNotice($"{extension.Name} has no settings page.", NoticeKind.Informational);
+            return;
+        }
+        OpenNewTab($"chrome-extension://{extension.Id.Trim().ToLowerInvariant()}/{page}", background: false);
+    }
+
+    /// <summary>Opens the extension popup or options page in a normal tab.</summary>
+    private void OpenExtensionInTab(string extensionId)
+    {
+        var info = FindKnownExtension(extensionId);
         if (info is not null && !info.IsEnabled)
         {
-            OpenHub(HubSection.Extensions);
             ShowNotice($"{GetExtensionDisplayName(extensionId)} is disabled. Enable it on the Extensions page to use it.", NoticeKind.Informational);
             return;
         }
-
         var folder = ExtensionManifest.FindInstalledFolder(
             _services.Paths.ExtensionsFolder,
             extensionId,
@@ -354,14 +739,80 @@ public sealed partial class MainWindow
         var url = ExtensionManifest.BuildStartPageUrl(folder ?? "", extensionId);
         if (url is null)
         {
-            // No popup or options page is known: show the Extensions page.
-            OpenHub(HubSection.Extensions);
+            ShowNotice($"{GetExtensionDisplayName(extensionId)} has no popup page.", NoticeKind.Informational);
             return;
         }
         OpenNewTab(url, background: false);
     }
 
-    /// <summary>Loads the extension list for the extensions menu.</summary>
+    /// <summary>Opens an extension popup page in a small window below the anchor button.</summary>
+    private void OpenExtensionPopup(string extensionId, FrameworkElement anchor)
+    {
+        var info = FindKnownExtension(extensionId);
+        if (info is not null && !info.IsEnabled)
+        {
+            ShowNotice($"{GetExtensionDisplayName(extensionId)} is disabled. Enable it on the Extensions page to use it.", NoticeKind.Informational);
+            return;
+        }
+        var folder = ExtensionManifest.FindInstalledFolder(
+            _services.Paths.ExtensionsFolder,
+            extensionId,
+            _services.ExtensionFolders.GetFolder(extensionId));
+        var url = ExtensionManifest.BuildStartPageUrl(folder ?? "", extensionId);
+        if (url is null)
+        {
+            ShowNotice($"{GetExtensionDisplayName(extensionId)} has no popup page.", NoticeKind.Informational);
+            return;
+        }
+
+        CloseExtensionPopup();
+        try
+        {
+            var scale = _root.XamlRoot?.RasterizationScale ?? 1.0;
+            var anchorRect = GetExtensionAnchorScreenRect(anchor);
+            var popup = new ExtensionPopupWindow(_services, extensionId, url, anchorRect, scale,
+                link => OpenNewTab(link, background: false));
+            _extensionPopupWindow = popup;
+            popup.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_extensionPopupWindow, popup))
+                    _extensionPopupWindow = null;
+            };
+            popup.Activate();
+            _ = popup.InitializeAsync();
+        }
+        catch (Exception ex)
+        {
+            ShowNotice("Could not open the extension popup: " + ex.Message, NoticeKind.Error);
+        }
+    }
+
+    private void CloseExtensionPopup()
+    {
+        var popup = _extensionPopupWindow;
+        _extensionPopupWindow = null;
+        if (popup is not null)
+        {
+            try { popup.Close(); } catch { }
+        }
+    }
+
+    private RectInt32 GetExtensionAnchorScreenRect(FrameworkElement element)
+    {
+        var scale = _root.XamlRoot?.RasterizationScale ?? 1.0;
+        var bounds = element.TransformToVisual(_root).TransformBounds(
+            new Rect(0, 0, element.ActualWidth, element.ActualHeight));
+        var origin = default(ScreenPoint);
+        if (!ClientToScreen(GetWindowHandle(), ref origin))
+            return new RectInt32(0, 0, 1, 1);
+        return new RectInt32(
+            origin.X + (int)Math.Round(bounds.X * scale),
+            origin.Y + (int)Math.Round(bounds.Y * scale),
+            Math.Max(1, (int)Math.Round(element.ActualWidth * scale)),
+            Math.Max(1, (int)Math.Round(element.ActualHeight * scale)));
+    }
+
+    /// <summary>Loads the extension list and updates pinned buttons and the panel.</summary>
     private async Task RefreshPinnedExtensionInfoAsync()
     {
         if (_loadingExtensionChrome)
@@ -369,7 +820,23 @@ public sealed partial class MainWindow
         _loadingExtensionChrome = true;
         try
         {
-            _knownExtensions = await GetExtensionsAsync();
+            var loaded = await GetExtensionsAsync();
+            var changed = !ExtensionsMatch(loaded, _knownExtensions);
+            _knownExtensions = loaded;
+            if (changed && !_isClosing && _toolbarItemsPanel is not null && _rail is not null)
+            {
+                RebuildToolbarItems();
+                RebuildSidebar();
+                UpdateRailState();
+                if (_extensionsPopup is { IsOpen: true })
+                {
+                    _extensionsPlacement = _extensionsTarget == ExtensionPinTarget.Toolbar
+                        ? (_extensionsToolbarButton ?? _extensionsRailButton)
+                        : (_extensionsRailButton ?? _extensionsToolbarButton);
+                    RenderExtensionsPanel();
+                    PositionExtensionsPopup();
+                }
+            }
         }
         catch
         {
@@ -379,6 +846,22 @@ public sealed partial class MainWindow
         {
             _loadingExtensionChrome = false;
         }
+    }
+
+    private static bool ExtensionsMatch(IReadOnlyList<BrowserExtensionItem> a, IReadOnlyList<BrowserExtensionItem> b)
+    {
+        if (a.Count != b.Count)
+            return false;
+        for (var i = 0; i < a.Count; i++)
+        {
+            if (!string.Equals(a[i].Id, b[i].Id, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(a[i].Name, b[i].Name, StringComparison.Ordinal) ||
+                a[i].IsEnabled != b[i].IsEnabled ||
+                !string.Equals(a[i].IconPath, b[i].IconPath, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(a[i].AccessSummary, b[i].AccessSummary, StringComparison.Ordinal))
+                return false;
+        }
+        return true;
     }
 
     // ------------------------------------------------------------------

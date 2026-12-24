@@ -87,14 +87,20 @@ public sealed class HubView : UserControl
     public void ShowSection(HubSection section)
     {
         CurrentSection = section;
-        EnsurePage(section);
+        var created = EnsurePage(section);
 
         if (!Headers.TryGetValue(section, out var header))
             return;
-        _headerIcon.Glyph = header.Glyph;
-        _headerTitle.Text = header.Title;
-        _headerSubtitle.Text = header.Subtitle;
-        RefreshCurrent();
+        if (_headerIcon.Glyph != header.Glyph)
+            _headerIcon.Glyph = header.Glyph;
+        if (_headerTitle.Text != header.Title)
+            _headerTitle.Text = header.Title;
+        if (_headerSubtitle.Text != header.Subtitle)
+            _headerSubtitle.Text = header.Subtitle;
+        // New pages build their content in the constructor. Refreshing them
+        // again in the same frame makes the list flicker.
+        if (!created)
+            RefreshCurrent();
     }
 
     public void RefreshCurrent()
@@ -120,10 +126,12 @@ public sealed class HubView : UserControl
             downloads.OnDownloadUpdated(record);
     }
 
-    private void EnsurePage(HubSection section)
+    private bool EnsurePage(HubSection section)
     {
+        var created = false;
         if (!_pages.TryGetValue(section, out var page))
         {
+            created = true;
             switch (section)
             {
                 case HubSection.Bookmarks:
@@ -147,7 +155,12 @@ public sealed class HubView : UserControl
         foreach (var child in _pageHost.Children)
         {
             if (child is UserControl control)
-                control.Visibility = control == page ? Visibility.Visible : Visibility.Collapsed;
+            {
+                var visibility = ReferenceEquals(control, page) ? Visibility.Visible : Visibility.Collapsed;
+                if (control.Visibility != visibility)
+                    control.Visibility = visibility;
+            }
         }
+        return created;
     }
 }

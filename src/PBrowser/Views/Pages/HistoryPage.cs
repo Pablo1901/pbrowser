@@ -14,6 +14,7 @@ public sealed class HistoryPage : UserControl
     private readonly StackPanel _listPanel = new() { Spacing = 6 };
     private readonly TextBlock _countText = Fluent.Caption("");
     private readonly Button _clearButton;
+    private string? _listSignature;
 
     public HistoryPage(HubContext context)
     {
@@ -81,12 +82,19 @@ public sealed class HistoryPage : UserControl
             ? _context.Services.History.Count
             : _context.Services.History.Search(query, 100000).Count;
 
-        _countText.Text = total == 0
+        var countText = total == 0
             ? ""
             : items.Count < total
                 ? $"Showing {items.Count} of {total} pages"
                 : $"{total} page{(total == 1 ? "" : "s")}";
+        if (_countText.Text != countText)
+            _countText.Text = countText;
         _clearButton.IsEnabled = _context.Services.History.Count > 0;
+        var signature = query + "\u001f" + total + "\u001f" + string.Join("\u001e",
+            items.Select(e => e.Id + "\u001f" + e.Title + "\u001f" + e.Url + "\u001f" + e.VisitedAt.UtcDateTime.Ticks));
+        if (string.Equals(signature, _listSignature, StringComparison.Ordinal))
+            return;
+        _listSignature = signature;
 
         _listPanel.Children.Clear();
         if (items.Count == 0)

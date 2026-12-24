@@ -16,6 +16,7 @@ public sealed class BookmarksPage : UserControl
     private readonly TextBox _searchBox;
     private readonly StackPanel _listPanel = new() { Spacing = 6 };
     private readonly TextBlock _countText = Fluent.Caption("");
+    private string? _listSignature;
 
     public BookmarksPage(HubContext context)
     {
@@ -80,7 +81,14 @@ public sealed class BookmarksPage : UserControl
         var query = _searchBox.Text;
         var items = _context.Services.Bookmarks.Search(query);
         var total = _context.Services.Bookmarks.Count;
-        _countText.Text = total == 0 ? "" : items.Count == total ? $"{total} bookmark{(total == 1 ? "" : "s")}" : $"{items.Count} of {total}";
+        var countText = total == 0 ? "" : items.Count == total ? $"{total} bookmark{(total == 1 ? "" : "s")}" : $"{items.Count} of {total}";
+        if (_countText.Text != countText)
+            _countText.Text = countText;
+        var signature = query + "\u001f" + total + "\u001f" + string.Join("\u001e",
+            items.Select(b => b.Id + "\u001f" + b.Title + "\u001f" + b.Url));
+        if (string.Equals(signature, _listSignature, StringComparison.Ordinal))
+            return;
+        _listSignature = signature;
 
         _listPanel.Children.Clear();
         if (items.Count == 0)

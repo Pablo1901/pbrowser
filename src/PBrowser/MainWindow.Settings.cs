@@ -109,7 +109,7 @@ public sealed partial class MainWindow
 
     private void HideSettingsView()
     {
-        if (_settingsView is not null)
+        if (_settingsView is not null && _settingsView.Visibility != Visibility.Collapsed)
             _settingsView.Visibility = Visibility.Collapsed;
     }
 
@@ -139,7 +139,6 @@ public sealed partial class MainWindow
 
         tab.SettingsSection = section;
         var settingsView = EnsureSettingsView();
-        settingsView.ShowSection(section);
         if (!ReferenceEquals(_activeTab, tab))
         {
             ActivateTab(tab, focusAddress: false);
@@ -170,8 +169,13 @@ public sealed partial class MainWindow
             return;
 
         var profile = _services.Settings.Current.ActiveProfile;
-        _profileAvatarHost.Children.Clear();
-        _profileAvatarHost.Children.Add(Fluent.Avatar(profile.Name, profile.ColorIndex, 26));
+        var signature = profile.Id + "|" + profile.Name + "|" + profile.ColorIndex;
+        if (!string.Equals(signature, _profileButtonSignature, StringComparison.Ordinal))
+        {
+            _profileButtonSignature = signature;
+            _profileAvatarHost.Children.Clear();
+            _profileAvatarHost.Children.Add(Fluent.Avatar(profile.Name, profile.ColorIndex, 26));
+        }
         ToolTipService.SetToolTip(_profileButton, _isPrivateWindow
             ? $"Profile: {profile.Name} (InPrivate windows use a private session)"
             : $"Profile: {profile.Name}");
@@ -388,9 +392,10 @@ public sealed partial class MainWindow
     /// <summary>Suspends inactive background WebViews when Memory Saver is on.</summary>
     private void ApplyMemorySaver()
     {
+        _memorySaverTimer ??= CreateMemorySaverTimer();
+        _memorySaverTimer.Stop();
         if (!_services.Settings.Current.MemorySaver)
             return;
-
         foreach (var tab in _tabs)
         {
             if (tab.Kind != BrowserTabKind.Web || ReferenceEquals(tab, _activeTab) || tab.IsSuspended)
@@ -398,17 +403,38 @@ public sealed partial class MainWindow
             var webView = tab.WebView;
             if (webView?.CoreWebView2 is null || webView.Visibility == Visibility.Visible)
                 continue;
-            _ = SuspendWebViewAsync(tab, webView);
+            _memorySaverTimer.Start();
+            return;
         }
+    }
+
+    private DispatcherTimer CreateMemorySaverTimer()
+    {
+        // Wait a while before sleeping a background tab. Suspending right after
+        // a switch makes the next switch back slower.
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(20) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            if (!_services.Settings.Current.MemorySaver || _isClosing)
+                return;
+            foreach (var tab in _tabs.ToList())
+            {
+                if (tab.Kind != BrowserTabKind.Web || ReferenceEquals(tab, _activeTab) || tab.IsSuspended)
+                    continue;
+                var webView = tab.WebView;
+                if (webView?.CoreWebView2 is null || webView.Visibility == Visibility.Visible)
+                    continue;
+                _ = SuspendWebViewAsync(tab, webView);
+            }
+        };
+        return timer;
     }
 
     private async Task SuspendWebViewAsync(BrowserTab tab, WebView2 webView)
     {
         try
         {
-            // TrySuspendAsync fails while the controller is visible. The caller
-            // has already collapsed this WebView; wait briefly for the layout pass.
-            await Task.Delay(150);
             if (_isClosing || !_tabs.Contains(tab) || ReferenceEquals(tab, _activeTab))
                 return;
             if (!_services.Settings.Current.MemorySaver || webView.Visibility == Visibility.Visible)
@@ -416,7 +442,10 @@ public sealed partial class MainWindow
             var core = webView.CoreWebView2;
             if (core is null)
                 return;
-            if (await core.TrySuspendAsync())
+            if (await core.TrySuspendAsync()
+                && !ReferenceEquals(tab, _activeTab)
+                && _tabs.Contains(tab)
+                && webView.Visibility != Visibility.Visible)
                 tab.IsSuspended = true;
         }
         catch

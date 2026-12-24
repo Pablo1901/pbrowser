@@ -138,6 +138,13 @@ public sealed partial class MainWindow : Window
     private bool _isClosing;
     private string _activeBackdrop = "Solid";
     private string _appliedChromeSignature = "";
+    private string? _appliedThemeSetting;
+    private bool? _appliedMicaSetting;
+    private bool? _appliedPageFrameEnabled;
+    private string _titleBarPaletteKey = "";
+    private string? _bookmarksContentSignature;
+    private string _profileButtonSignature = "";
+    private DispatcherTimer? _memorySaverTimer;
     private InputNonClientPointerSource? _titleBarInput;
     private RectInt32[] _titleBarPassthroughRects = Array.Empty<RectInt32>();
 
@@ -558,6 +565,10 @@ public sealed partial class MainWindow : Window
 
     private void UpdateTitleBarColors()
     {
+        var key = (Palette.IsDark ? "D" : "L") + "|" + Palette.AccentColor.ToString() + "|" + _root.ActualTheme;
+        if (string.Equals(key, _titleBarPaletteKey, StringComparison.Ordinal))
+            return;
+        _titleBarPaletteKey = key;
         try
         {
             var bar = AppWindow.TitleBar;
@@ -575,12 +586,18 @@ public sealed partial class MainWindow : Window
 
     private void ApplyThemeSetting()
     {
-        _root.RequestedTheme = _services.Settings.Current.Theme switch
+        var theme = _services.Settings.Current.Theme;
+        var requested = theme switch
         {
             "Light" => ElementTheme.Light,
             "Dark" => ElementTheme.Dark,
             _ => ElementTheme.Default
         };
+        if (_root.RequestedTheme != requested)
+            _root.RequestedTheme = requested;
+        if (string.Equals(_appliedThemeSetting, theme, StringComparison.Ordinal))
+            return;
+        _appliedThemeSetting = theme;
         UpdatePaletteFromRoot();
         UpdateTitleBarColors();
     }
@@ -599,7 +616,11 @@ public sealed partial class MainWindow : Window
     /// <summary>Applies Mica (Windows 11), falls back to Desktop Acrylic, then a solid color.</summary>
     private void ApplyBackdrop()
     {
-        if (!_services.Settings.Current.UseMica)
+        var useMica = _services.Settings.Current.UseMica;
+        if (_appliedMicaSetting == useMica)
+            return;
+        _appliedMicaSetting = useMica;
+        if (!useMica)
         {
             SystemBackdrop = null;
             _activeBackdrop = "Solid";
@@ -663,7 +684,9 @@ public sealed partial class MainWindow : Window
         ApplyPageFrame();
         UpdateProfileButton();
         ApplyColorSchemeToTabs(settings);
-        _settingsView?.Refresh();
+        var settingsView = _settingsView;
+        if (settingsView is { Visibility: Visibility.Visible })
+            settingsView.Refresh();
         RefreshNewTabIfVisible();
 
         var activeProfileId = settings.ActiveProfileId;
@@ -703,7 +726,9 @@ public sealed partial class MainWindow : Window
     {
         // Pages and the new-tab surface use shared brushes, so only the root
         // fallback and the title-bar colours need to be refreshed here.
-        _root.Background = _activeBackdrop == "Solid" ? Palette.WindowFallback : Palette.NtpBackground;
+        var desired = _activeBackdrop == "Solid" ? Palette.WindowFallback : Palette.NtpBackground;
+        if (!ReferenceEquals(_root.Background, desired))
+            _root.Background = desired;
         UpdateTitleBarColors();
     }
 
@@ -717,6 +742,9 @@ public sealed partial class MainWindow : Window
         if (_pageFrame is null || _contentHost is null)
             return;
         var enabled = _services.Settings.Current.ShowPageFrame && !_isFullScreen;
+        if (_appliedPageFrameEnabled == enabled)
+            return;
+        _appliedPageFrameEnabled = enabled;
         // Smaller gap around the page so the frame is not too big.
         _pageFrame.Margin = enabled ? new Thickness(4, 0, 4, 4) : new Thickness(0);
         _pageFrame.CornerRadius = enabled ? new CornerRadius(8) : new CornerRadius(0);
@@ -824,9 +852,9 @@ public sealed partial class MainWindow : Window
 
         _tabScroll = new ScrollViewer
         {
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            HorizontalScrollMode = ScrollMode.Auto,
+            HorizontalScrollMode = ScrollMode.Disabled,
             VerticalScrollMode = ScrollMode.Disabled,
             VerticalAlignment = VerticalAlignment.Stretch,
             HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -856,7 +884,8 @@ public sealed partial class MainWindow : Window
 
         // The "+" button sits directly after the last tab, like in the design.
         _newTabButton = Fluent.IconButton("\uE710", "New tab (Ctrl+T)", (_, _) => NewTab(), 12, 24, 24, 6);
-        _newTabButton.Margin = new Thickness(2, 14, 0, 6);
+        // Match the vertical center of the tab close button (40 px row, 24 px button).
+        _newTabButton.Margin = new Thickness(2, 10, 0, 6);
         _newTabButton.VerticalAlignment = VerticalAlignment.Center;
         _tabPanel.Children.Add(_newTabButton);
 
@@ -867,7 +896,11 @@ public sealed partial class MainWindow : Window
         // Keep the passthrough regions aligned with the tabs when the strip, the
         // tab panel, or the tab viewport changes size or scrolls.
         _dragRegion.SizeChanged += (_, _) => UpdateTitleBarPassthrough();
-        _tabScroll.SizeChanged += (_, _) => UpdateTitleBarPassthrough();
+        _tabScroll.SizeChanged += (_, _) =>
+        {
+            UpdateTabStripAppearance();
+            UpdateTitleBarPassthrough();
+        };
         _tabScroll.ViewChanged += (_, _) => UpdateTitleBarPassthrough();
         _tabPanel.SizeChanged += (_, _) => UpdateTitleBarPassthrough();
         // LayoutUpdated runs after every arrange pass. When the strip does not
@@ -1345,12 +1378,14 @@ public sealed partial class MainWindow : Window
         ApplySidebarSide();
     }
 
-    private Button CreateRailButton(string glyph, string tooltip, Action onClick)
+    private Button CreateRailButton(string glyph, string tooltip, Action onClick) =>
+        CreateRailButton(Fluent.Icon(glyph, 17, Palette.TextSecondary), tooltip, onClick);
+
+    private Button CreateRailButton(UIElement content, string tooltip, Action onClick)
     {
-        var icon = Fluent.Icon(glyph, 17, Palette.TextSecondary);
         var button = new Button
         {
-            Content = icon,
+            Content = content,
             Width = 36,
             Height = 36,
             MinWidth = 0,
@@ -1418,16 +1453,19 @@ public sealed partial class MainWindow : Window
     {
         _isClosing = true;
         _sessionTimer?.Stop();
+        _memorySaverTimer?.Stop();
         SaveWindowPlacement();
         App.Current.SaveSessionNow();
         CancelTabDrag();
+        CloseExtensionsPanel();
+        CloseExtensionPopup();
         try { _mediaBridge?.Dispose(); } catch { }
         _mediaBridge = null;
         _noticeTimer.Stop();
         _services.NewBrowserVersionAvailable -= OnNewBrowserVersionAvailable;
 
         foreach (var tab in _tabs.ToList())
-            DetachWebView(tab);
+            DetachWebView(tab, deferClose: false);
 
         foreach (var host in _detachedDownloadHosts.Values.ToList())
         {

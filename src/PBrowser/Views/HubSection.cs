@@ -16,7 +16,7 @@ public enum NoticeKind
     Error
 }
 
-public sealed record BrowserExtensionItem(string Id, string Name, bool IsEnabled);
+public sealed record BrowserExtensionItem(string Id, string Name, bool IsEnabled, string IconPath = "", string AccessSummary = "");
 
 public enum DownloadAction
 {

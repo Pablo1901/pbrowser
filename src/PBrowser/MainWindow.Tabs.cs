@@ -1,3 +1,4 @@
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -323,8 +324,34 @@ public sealed partial class MainWindow
             tab.TabIcon.Visibility = Visibility.Visible;
     }
 
+    /// <summary>
+    /// Returns the width for each unpinned tab so all tabs fit in the strip.
+    /// Tabs shrink as more tabs open instead of making the strip scroll.
+    /// </summary>
+    private double CalculateTabWidth(int pinnedCount, int unpinnedCount)
+    {
+        const double MaxTabWidth = 200;
+        const double PinnedTabWidth = 40;
+        const double StripPadding = 16; // 8 left + 8 right panel margin
+        const double NewTabSlotWidth = 26; // 24 button + 2 left margin
+        const double TabMargin = 2; // right margin on each tab
+        if (unpinnedCount <= 0)
+            return MaxTabWidth;
+        var available = _tabScroll?.ActualWidth ?? 0;
+        if (available <= 0)
+            return MaxTabWidth;
+        var usable = available - StripPadding - NewTabSlotWidth
+            - TabMargin * (pinnedCount + unpinnedCount)
+            - PinnedTabWidth * pinnedCount - 8;
+        var width = Math.Floor(usable / unpinnedCount);
+        return Math.Clamp(width, 1, MaxTabWidth);
+    }
+
     private void UpdateTabStripAppearance()
     {
+        var pinnedCount = _tabs.Count(t => t.IsPinned);
+        var unpinnedCount = _tabs.Count - pinnedCount;
+        var unpinnedWidth = CalculateTabWidth(pinnedCount, unpinnedCount);
         foreach (var tab in _tabs)
         {
             if (tab.Root is null)
@@ -342,26 +369,74 @@ public sealed partial class MainWindow
                 tab.TitleText.Foreground = highlighted ? Palette.TextPrimary : Palette.TextSecondary;
                 tab.TitleText.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
             }
-            if (tab.Root is not null)
+
+            var tabWidth = tab.IsPinned ? 40 : unpinnedWidth;
+            var compact = !tab.IsPinned && tabWidth < 72;
+            var compactClose = compact && tabWidth >= 64;
+            if (Math.Abs(tab.Root.Width - tabWidth) > 0.5)
+                tab.Root.Width = tabWidth;
+
+            if (tab.IconHost is not null)
             {
-                tab.Root.Width = tab.IsPinned ? 40 : 200;
+                // Small icon-only tabs center the icon; wider compact tabs keep
+                // it at the left so the close button has its own space.
+                var iconMargin = compact && !compactClose
+                    ? new Thickness(Math.Max(0, Math.Round((tabWidth - 16) / 2)), 0, 0, 0)
+                    : new Thickness(9, 0, 0, 0);
+                if (!tab.IconHost.Margin.Equals(iconMargin))
+                    tab.IconHost.Margin = iconMargin;
+                // Very small tabs stay empty so icons never draw over neighbors.
+                var iconVisibility = compact && tabWidth < 16 ? Visibility.Collapsed : Visibility.Visible;
+                if (tab.IconHost.Visibility != iconVisibility)
+                    tab.IconHost.Visibility = iconVisibility;
             }
+
             if (tab.TitleText is not null)
-                tab.TitleText.Visibility = tab.IsPinned ? Visibility.Collapsed : Visibility.Visible;
+            {
+                var titleVisibility = tab.IsPinned || compact ? Visibility.Collapsed : Visibility.Visible;
+                if (tab.TitleText.Visibility != titleVisibility)
+                    tab.TitleText.Visibility = titleVisibility;
+            }
+
             if (tab.CloseButton is not null)
             {
-                // Keep the button's space reserved so titles do not shift on hover.
-                tab.CloseButton.Visibility = tab.IsPinned ? Visibility.Collapsed : Visibility.Visible;
-                tab.CloseButton.Opacity = highlighted ? 1 : 0;
-                tab.CloseButton.IsHitTestVisible = highlighted && !tab.IsPinned;
+                var closeMargin = new Thickness(0, 0, 6, 0);
+                if (!tab.CloseButton.Margin.Equals(closeMargin))
+                    tab.CloseButton.Margin = closeMargin;
+                if (compact)
+                {
+                    // Very small tabs stay icon-only so a center click always
+                    // activates the tab instead of closing it.
+                    var showClose = compactClose && highlighted;
+                    var closeVisibility = showClose ? Visibility.Visible : Visibility.Collapsed;
+                    if (tab.CloseButton.Visibility != closeVisibility)
+                        tab.CloseButton.Visibility = closeVisibility;
+                    tab.CloseButton.Opacity = showClose ? 1 : 0;
+                    tab.CloseButton.IsHitTestVisible = showClose;
+                }
+                else
+                {
+                    // Keep the button's space reserved so titles do not shift on hover.
+                    var closeVisibility = tab.IsPinned ? Visibility.Collapsed : Visibility.Visible;
+                    if (tab.CloseButton.Visibility != closeVisibility)
+                        tab.CloseButton.Visibility = closeVisibility;
+                    tab.CloseButton.Opacity = highlighted ? 1 : 0;
+                    tab.CloseButton.IsHitTestVisible = highlighted && !tab.IsPinned;
+                }
             }
+
             if (tab.MuteButton is not null)
             {
-                var playing = tab.Media?.IsPlaying == true && !tab.IsPinned;
-                tab.MuteButton.Visibility = playing ? Visibility.Visible : Visibility.Collapsed;
-                var muted = tab.WebView?.CoreWebView2?.IsMuted == true;
-                if (tab.MuteButton.Content is FontIcon muteIcon)
-                    muteIcon.Glyph = muted ? "\uE74F" : "\uE767";
+                var playing = tab.Media?.IsPlaying == true && !tab.IsPinned && !compact;
+                var muteVisibility = playing ? Visibility.Visible : Visibility.Collapsed;
+                if (tab.MuteButton.Visibility != muteVisibility)
+                    tab.MuteButton.Visibility = muteVisibility;
+                if (playing && tab.MuteButton.Content is FontIcon muteIcon)
+                {
+                    var glyph = tab.WebView?.CoreWebView2?.IsMuted == true ? "\uE74F" : "\uE767";
+                    if (muteIcon.Glyph != glyph)
+                        muteIcon.Glyph = glyph;
+                }
                 tab.MuteButton.Opacity = playing ? (highlighted ? 1 : 0.85) : 0;
                 tab.MuteButton.IsHitTestVisible = playing;
             }
@@ -414,28 +489,40 @@ public sealed partial class MainWindow
             : $"{name} - {appName}";
     }
 
-    private void ShowActiveTabSurface()
+    private void HideWebViews(BrowserTab? keep)
     {
         foreach (var tab in _tabs)
         {
-            if (tab.WebView is not null)
-                tab.WebView.Visibility = Visibility.Collapsed;
+            if (ReferenceEquals(tab, keep))
+                continue;
+            var webView = tab.WebView;
+            if (webView is not null && webView.Visibility != Visibility.Collapsed)
+                webView.Visibility = Visibility.Collapsed;
         }
+    }
 
+    private void ShowActiveTabSurface()
+    {
         if (_openHub is not null)
         {
-            _newTabView.Visibility = Visibility.Collapsed;
+            HideWebViews(null);
+            if (_newTabView.Visibility != Visibility.Collapsed)
+                _newTabView.Visibility = Visibility.Collapsed;
             HideSettingsView();
-            _hubView.Visibility = Visibility.Visible;
+            if (_hubView.Visibility != Visibility.Visible)
+                _hubView.Visibility = Visibility.Visible;
             ApplyMemorySaver();
             return;
         }
 
-        _hubView.Visibility = Visibility.Collapsed;
+        if (_hubView.Visibility != Visibility.Collapsed)
+            _hubView.Visibility = Visibility.Collapsed;
         var active = _activeTab;
         if (active is null)
         {
-            _newTabView.Visibility = Visibility.Collapsed;
+            HideWebViews(null);
+            if (_newTabView.Visibility != Visibility.Collapsed)
+                _newTabView.Visibility = Visibility.Collapsed;
             HideSettingsView();
             ApplyMemorySaver();
             return;
@@ -443,25 +530,33 @@ public sealed partial class MainWindow
 
         if (active.Kind == BrowserTabKind.NewTab)
         {
+            HideWebViews(null);
             HideSettingsView();
             _newTabView.Refresh(active.IsPrivate);
-            _newTabView.Visibility = Visibility.Visible;
+            if (_newTabView.Visibility != Visibility.Visible)
+                _newTabView.Visibility = Visibility.Visible;
         }
         else if (active.Kind == BrowserTabKind.Settings)
         {
-            _newTabView.Visibility = Visibility.Collapsed;
+            HideWebViews(null);
+            if (_newTabView.Visibility != Visibility.Collapsed)
+                _newTabView.Visibility = Visibility.Collapsed;
             var settingsView = EnsureSettingsView();
             settingsView.ShowSection(active.SettingsSection);
-            settingsView.Visibility = Visibility.Visible;
+            if (settingsView.Visibility != Visibility.Visible)
+                settingsView.Visibility = Visibility.Visible;
         }
         else
         {
-            _newTabView.Visibility = Visibility.Collapsed;
+            if (_newTabView.Visibility != Visibility.Collapsed)
+                _newTabView.Visibility = Visibility.Collapsed;
             HideSettingsView();
             // A visible WebView resumes automatically when Memory Saver suspended it.
             active.IsSuspended = false;
-            if (active.WebView is not null)
-                active.WebView.Visibility = Visibility.Visible;
+            var webView = active.WebView;
+            HideWebViews(webView is null ? null : active);
+            if (webView is not null && webView.Visibility != Visibility.Visible)
+                webView.Visibility = Visibility.Visible;
         }
         ApplyMemorySaver();
     }
@@ -724,7 +819,7 @@ public sealed partial class MainWindow
         return item;
     }
 
-    private void DetachWebView(BrowserTab tab)
+    private void DetachWebView(BrowserTab tab, bool deferClose = true)
     {
         var webView = tab.WebView;
         tab.WebView = null;
@@ -733,9 +828,29 @@ public sealed partial class MainWindow
         try
         {
             _webViewHost.Children.Remove(webView);
-            webView.Close();
         }
         catch { }
+        if (!deferClose)
+        {
+            try { webView.Close(); } catch { }
+            return;
+        }
+        // Closing WebView2 releases browser processes and can block the UI
+        // thread. Remove it from view now and close it after the tab UI updates.
+        try
+        {
+            if (!DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+                {
+                    try { webView.Close(); } catch { }
+                }))
+            {
+                try { webView.Close(); } catch { }
+            }
+        }
+        catch
+        {
+            try { webView.Close(); } catch { }
+        }
     }
 
     private void ReloadTab(BrowserTab tab)
@@ -750,7 +865,12 @@ public sealed partial class MainWindow
 
     private void GoHome()
     {
-        CloseHub();
+        // Close the hub without first showing the old page: the page is
+        // replaced by the new-tab surface below, so showing it would add an
+        // extra WebView attach/detach step.
+        _openHub = null;
+        if (_hubView.Visibility != Visibility.Collapsed)
+            _hubView.Visibility = Visibility.Collapsed;
         var tab = _activeTab;
         if (tab is null)
             return;
@@ -776,6 +896,7 @@ public sealed partial class MainWindow
         }
 
         ShowActiveTabSurface();
+        UpdateChromeVisibility();
         UpdateAddressBarFromTab(force: true);
         UpdateNavigationButtons();
         UpdateStatusBar();
@@ -847,22 +968,36 @@ public sealed partial class MainWindow
 
     private void RefreshBookmarksBar()
     {
-        var show = _services.Settings.Current.ShowBookmarksBar && !_isFullScreen;
-        _bookmarksBar.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        var frameOn = _services.Settings.Current.ShowPageFrame && !_isFullScreen;
+        var settings = _services.Settings.Current;
+        var show = settings.ShowBookmarksBar && !_isFullScreen;
+        var visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (_bookmarksBar.Visibility != visibility)
+            _bookmarksBar.Visibility = visibility;
+        var frameOn = settings.ShowPageFrame && !_isFullScreen;
         // When the rounded frame is on, it is the only line around the page, so
         // hide the bookmarks bar border and the full-width chrome divider.
-        _bookmarksBar.BorderThickness = (!frameOn && show) ? new Thickness(0, 0, 0, 1) : new Thickness(0);
-        _chromeDivider.Visibility = (!frameOn && !show) ? Visibility.Visible : Visibility.Collapsed;
-        if (_bookmarksBarMenuItem is not null)
-            _bookmarksBarMenuItem.IsChecked = _services.Settings.Current.ShowBookmarksBar;
+        var border = (!frameOn && show) ? new Thickness(0, 0, 0, 1) : new Thickness(0);
+        if (!_bookmarksBar.BorderThickness.Equals(border))
+            _bookmarksBar.BorderThickness = border;
+        var dividerVisibility = (!frameOn && !show) ? Visibility.Visible : Visibility.Collapsed;
+        if (_chromeDivider.Visibility != dividerVisibility)
+            _chromeDivider.Visibility = dividerVisibility;
+        if (_bookmarksBarMenuItem is not null && _bookmarksBarMenuItem.IsChecked != settings.ShowBookmarksBar)
+            _bookmarksBarMenuItem.IsChecked = settings.ShowBookmarksBar;
 
         if (!show)
             return;
 
+        var bookmarks = _services.Bookmarks.Items;
+        var signature = bookmarks.Count + "|" + string.Join("\u001f", bookmarks.Select(b => b.Id + "~" + b.Title + "~" + b.Url));
+        if (string.Equals(signature, _bookmarksContentSignature, StringComparison.Ordinal))
+        {
+            UpdateBookmarkOverflow();
+            return;
+        }
+        _bookmarksContentSignature = signature;
         _bookmarksItems.Children.Clear();
         _bookmarkButtons.Clear();
-        var bookmarks = _services.Bookmarks.Items;
         if (bookmarks.Count == 0)
         {
             _bookmarksItems.Children.Add(new TextBlock
