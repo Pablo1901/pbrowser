@@ -4,6 +4,8 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.Foundation;
+using Windows.UI;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using PBrowser.Core.Models;
 using PBrowser.Core.Services;
@@ -213,8 +215,18 @@ public sealed partial class MainWindow
         grid.Children.Add(mute);
 
         // The title reaches the close button's empty padding, so more text fits.
-        var title = Fluent.Text("New tab", 12, null, Palette.TextSecondary, ellipsis: true);
+        // Long titles clip at the column edge and fade out instead of using an ellipsis.
+        var title = Fluent.Text("New tab", 12, null, Palette.TextSecondary);
+        title.Foreground = CreateTabTitleBrush(Palette.TextSecondary);
+        title.TextTrimming = TextTrimming.None;
         title.VerticalAlignment = VerticalAlignment.Center;
+        // Extra left space when no mute button shows; bottom space lifts the
+        // text line so the glyphs look centered with the site icon.
+        title.Margin = new Thickness(4, 0, 0, 2);
+        title.SizeChanged += (_, e) =>
+        {
+            title.Clip = new RectangleGeometry { Rect = new Rect(0, 0, e.NewSize.Width, e.NewSize.Height) };
+        };
         Grid.SetColumn(title, 2);
         grid.Children.Add(title);
 
@@ -294,6 +306,34 @@ public sealed partial class MainWindow
         _tabPanel.Children.Insert(insertIndex, root);
     }
 
+    private static LinearGradientBrush CreateTabTitleBrush(SolidColorBrush source)
+    {
+        var color = source.Color;
+        var brush = new LinearGradientBrush
+        {
+            StartPoint = new Point(0, 0.5),
+            EndPoint = new Point(1, 0.5),
+            MappingMode = BrushMappingMode.RelativeToBoundingBox
+        };
+        brush.GradientStops.Add(new GradientStop { Color = color, Offset = 0 });
+        brush.GradientStops.Add(new GradientStop { Color = color, Offset = 0.78 });
+        brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0, color.R, color.G, color.B), Offset = 1 });
+        return brush;
+    }
+
+    private static void ApplyTabTitleBrush(TextBlock title, SolidColorBrush source)
+    {
+        if (title.Foreground is LinearGradientBrush brush && brush.GradientStops.Count == 3)
+        {
+            var color = source.Color;
+            brush.GradientStops[0].Color = color;
+            brush.GradientStops[1].Color = color;
+            brush.GradientStops[2].Color = Color.FromArgb(0, color.R, color.G, color.B);
+            return;
+        }
+        title.Foreground = CreateTabTitleBrush(source);
+    }
+
     private void UpdateTabVisual(BrowserTab tab)
     {
         var hasFavicon = tab.Kind == BrowserTabKind.Web && tab.FaviconImage?.Source is not null;
@@ -371,7 +411,7 @@ public sealed partial class MainWindow
                 tab.TabIcon.Foreground = highlighted ? Palette.TextPrimary : Palette.TextSecondary;
             if (tab.TitleText is not null)
             {
-                tab.TitleText.Foreground = highlighted ? Palette.TextPrimary : Palette.TextSecondary;
+                ApplyTabTitleBrush(tab.TitleText, highlighted ? Palette.TextPrimary : Palette.TextSecondary);
                 tab.TitleText.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
             }
 
@@ -446,6 +486,14 @@ public sealed partial class MainWindow
                 }
                 tab.MuteButton.Opacity = playing ? (highlighted ? 1 : 0.85) : 0;
                 tab.MuteButton.IsHitTestVisible = playing;
+                if (tab.TitleText is not null)
+                {
+                    // The mute button brings its own right gap. Without it, keep
+                    // space between the favicon and the title.
+                    var titleMargin = new Thickness(playing ? 0 : 4, 0, 0, 2);
+                    if (!tab.TitleText.Margin.Equals(titleMargin))
+                        tab.TitleText.Margin = titleMargin;
+                }
             }
         }
     }

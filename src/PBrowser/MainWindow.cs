@@ -200,6 +200,7 @@ public sealed partial class MainWindow : Window
         _root.ActualThemeChanged += (_, _) =>
         {
             UpdatePaletteFromRoot();
+            UpdateTabStripAppearance();
             UpdateTitleBarColors();
         };
         _root.SizeChanged += (_, _) =>
