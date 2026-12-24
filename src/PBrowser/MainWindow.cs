@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Microsoft.UI;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Composition.SystemBackdrops;
@@ -198,6 +199,7 @@ public sealed partial class MainWindow : Window
             UpdateTitleBarPassthrough();
         };
         _root.Loaded += Root_Loaded;
+        Activated += (_, _) => ApplyWindowBorderColor();
         Closed += MainWindow_Closed;
 
         if (startWithNewTab)
@@ -382,11 +384,13 @@ public sealed partial class MainWindow : Window
             xamlRoot.Changed += (_, _) =>
             {
                 UpdateCaptionReserve();
+                ApplyWindowBorderColor();
                 UpdateTitleBarPassthrough();
             };
         }
         UpdateCaptionReserve();
         UpdateTitleBarColors();
+        ApplyWindowBorderColor();
         UpdateTitleBarPassthrough();
         CheckRuntime();
         _ = RunAutomaticAppUpdateAsync(immediate: false);
@@ -582,6 +586,33 @@ public sealed partial class MainWindow : Window
             bar.ButtonPressedForegroundColor = Palette.TextSecondary.Color;
         }
         catch { }
+        ApplyWindowBorderColor();
+    }
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+    /// <summary>
+    /// Colours the DWM window border to match the app background. On WinUI 3
+    /// the one-pixel top border can stay white when a maximized window is shown
+    /// on a display with a different scale; setting the border colour hides it.
+    /// </summary>
+    private void ApplyWindowBorderColor()
+    {
+        try
+        {
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            if (hwnd == IntPtr.Zero)
+                return;
+            var color = Palette.WindowFallback.Color;
+            var colorRef = color.R | (color.G << 8) | (color.B << 16);
+            const int DwmwaBorderColor = 34;
+            DwmSetWindowAttribute(hwnd, DwmwaBorderColor, ref colorRef, sizeof(int));
+        }
+        catch
+        {
+            // Older Windows versions ignore the border colour attribute.
+        }
     }
 
     private void ApplyThemeSetting()
