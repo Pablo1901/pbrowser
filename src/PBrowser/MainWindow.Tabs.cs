@@ -183,7 +183,7 @@ public sealed partial class MainWindow
         {
             Width = 16,
             Height = 16,
-            Margin = new Thickness(9, 0, 6, 0),
+            Margin = new Thickness(9, 0, 2, 0),
             VerticalAlignment = VerticalAlignment.Center
         };
         var icon = Fluent.Icon("\uE7C3", 13, Palette.TextSecondary);
@@ -205,7 +205,7 @@ public sealed partial class MainWindow
             if (tab.WebView?.CoreWebView2 is { } cwv)
                 cwv.IsMuted = !cwv.IsMuted;
             UpdateTabStripAppearance();
-        }, 14, 28, 28, 4, null, Palette.TextSecondary);
+        }, 14, 24, 24, 4, null, Palette.TextSecondary);
         mute.Margin = new Thickness(0, 0, 2, 0);
         mute.Visibility = Visibility.Collapsed;
         mute.Tapped += (_, e) => e.Handled = true;
@@ -214,6 +214,7 @@ public sealed partial class MainWindow
 
         // The title reaches the close button's empty padding, so more text fits.
         var title = Fluent.Text("New tab", 12, null, Palette.TextSecondary, ellipsis: true);
+        title.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(title, 2);
         grid.Children.Add(title);
 
@@ -388,7 +389,7 @@ public sealed partial class MainWindow
                     ? compactClose
                         ? new Thickness(9, 0, 0, 0)
                         : new Thickness(Math.Max(0, Math.Round((tabWidth - 16) / 2)), 0, 0, 0)
-                    : new Thickness(9, 0, 6, 0);
+                    : new Thickness(9, 0, 2, 0);
                 if (!tab.IconHost.Margin.Equals(iconMargin))
                     tab.IconHost.Margin = iconMargin;
                 // Very small tabs stay empty so icons never draw over neighbors.
