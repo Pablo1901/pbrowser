@@ -351,7 +351,7 @@ public sealed partial class MainWindow
                     {
                         Width = size,
                         Height = size,
-                        Stretch = Stretch.Uniform,
+                        Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform,
                         Source = bitmap
                     };
                     image.ImageFailed += (_, _) =>

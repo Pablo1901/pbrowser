@@ -1,4 +1,3 @@
-using Microsoft.UI.Dispatching;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -839,7 +838,7 @@ public sealed partial class MainWindow
         // thread. Remove it from view now and close it after the tab UI updates.
         try
         {
-            if (!DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+            if (!DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
                 {
                     try { webView.Close(); } catch { }
                 }))
