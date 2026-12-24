@@ -6,7 +6,7 @@ using PBrowser.Views.Pages;
 namespace PBrowser.Views;
 
 /// <summary>
-/// Hosts the built-in browser pages (bookmarks, history, downloads, passwords,
+/// Hosts the built-in browser pages (bookmarks, history, downloads,
 /// extensions) behind a shared Mica-friendly header.
 /// </summary>
 public sealed class HubView : UserControl
@@ -88,7 +88,8 @@ public sealed class HubView : UserControl
         CurrentSection = section;
         EnsurePage(section);
 
-        var header = Headers[section];
+        if (!Headers.TryGetValue(section, out var header))
+            return;
         _headerIcon.Glyph = header.Glyph;
         _headerTitle.Text = header.Title;
         _headerSubtitle.Text = header.Subtitle;
@@ -110,10 +111,6 @@ public sealed class HubView : UserControl
             case DownloadsPage downloads: downloads.Refresh(); break;
             case ExtensionsPage extensions: extensions.Refresh(); break;
         }
-    }
-
-    public void NotifyVaultChanged()
-    {
     }
 
     public void UpdateDownload(Core.Models.DownloadRecord record)

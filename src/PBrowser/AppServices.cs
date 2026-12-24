@@ -22,7 +22,6 @@ public sealed class AppServices
         Bookmarks = new BookmarkStore(Paths.BookmarksFile);
         Downloads = new DownloadStore(Paths.DownloadsFile);
         Settings = new SettingsStore(Paths.SettingsFile);
-        Vault = new PasswordVault(Paths.VaultFile);
         ChromiumUpdates = new ChromiumUpdateStore(Paths.ChromiumUpdateFile);
         AppUpdates = new AppUpdateStore(Paths.AppUpdateFile);
         Sessions = new SessionStore(Paths.SessionFile);
@@ -108,7 +107,6 @@ public sealed class AppServices
     public BookmarkStore Bookmarks { get; }
     public DownloadStore Downloads { get; }
     public SettingsStore Settings { get; }
-    public PasswordVault Vault { get; }
     public ChromiumUpdateStore ChromiumUpdates { get; }
     public AppUpdateStore AppUpdates { get; }
     public SessionStore Sessions { get; }

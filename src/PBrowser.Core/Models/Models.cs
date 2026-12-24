@@ -121,15 +121,14 @@ public static class BrowserItemIds
     public const string Bookmarks = "bookmarks";
     public const string History = "history";
     public const string Downloads = "downloads";
-    public const string Passwords = "passwords";
     public const string Extensions = "extensions";
     public const string Settings = "settings";
 
     /// <summary>Every optional item, in the order used by the sidebar.</summary>
-    public static readonly string[] All = { NewTab, Home, Bookmarks, History, Downloads, Passwords, Extensions, Settings };
+    public static readonly string[] All = { NewTab, Home, Bookmarks, History, Downloads, Extensions, Settings };
 
     /// <summary>Items that can also be placed on the toolbar (the tab strip already has a New tab button).</summary>
-    public static readonly string[] ToolbarChoices = { Home, Bookmarks, History, Downloads, Passwords, Extensions, Settings };
+    public static readonly string[] ToolbarChoices = { Home, Bookmarks, History, Downloads, Extensions, Settings };
 }
 
 /// <summary>A web app pinned to the sidebar.</summary>
@@ -312,7 +311,7 @@ public sealed class BrowserSettings
         new BrowserProfile { Id = DefaultProfileId, Name = "Personal", ColorIndex = 0 }
     };
 
-    public static List<string> DefaultToolbarItems() => new() { BrowserItemIds.Home, BrowserItemIds.Passwords };
+    public static List<string> DefaultToolbarItems() => new() { BrowserItemIds.Home };
 
     public static List<string> DefaultSidebarItems() => new()
     {
@@ -320,7 +319,6 @@ public sealed class BrowserSettings
         BrowserItemIds.Bookmarks,
         BrowserItemIds.History,
         BrowserItemIds.Downloads,
-        BrowserItemIds.Passwords,
         BrowserItemIds.Extensions,
         BrowserItemIds.Settings
     };

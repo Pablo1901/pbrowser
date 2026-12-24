@@ -6,7 +6,6 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using PBrowser.Core.Models;
 using PBrowser.Core.Services;
-using PBrowser.Dialogs;
 using PBrowser.Ui;
 
 namespace PBrowser.Views.Pages;
@@ -15,7 +14,6 @@ namespace PBrowser.Views.Pages;
 public enum SettingsSection
 {
     Profiles,
-    Autofill,
     Import,
     Privacy,
     Performance,
@@ -36,7 +34,6 @@ public sealed class SettingsPage : UserControl
     private static readonly (SettingsSection Section, string Title, string Glyph)[] Categories =
     {
         (SettingsSection.Profiles, "Profiles", "\uE77B"),
-        (SettingsSection.Autofill, "Autofill and passwords", "\uE8D7"),
         (SettingsSection.Import, "Import from browsers", "\uE8B5"),
         (SettingsSection.Privacy, "Privacy and security", "\uE72E"),
         (SettingsSection.Performance, "Performance", "\uE945"),
@@ -48,9 +45,6 @@ public sealed class SettingsPage : UserControl
         (SettingsSection.Flags, "Flags", "\uE943")
     };
 
-    private static readonly string[] AutoLockLabels = { "Never", "5 minutes", "15 minutes", "30 minutes", "1 hour" };
-    private static readonly int[] AutoLockValues = { 0, 5, 15, 30, 60 };
-
     private readonly HubContext _context;
     private readonly SolidColorBrush _transparentBrush = new(Microsoft.UI.Colors.Transparent);
     private readonly Dictionary<SettingsSection, (Button Button, FontIcon Icon, TextBlock Label)> _navButtons = new();
@@ -59,11 +53,6 @@ public sealed class SettingsPage : UserControl
     // Profiles
     private readonly StackPanel _profilesPanel = new() { Spacing = 8 };
     private Button _addProfileButton = null!;
-
-    // Autofill and passwords
-    private readonly ToggleSwitch _offerSaveToggle;
-    private readonly ComboBox _autoLockCombo;
-    private Button _openPasswordsButton = null!;
 
     // Privacy and security
     private readonly ToggleSwitch _historyToggle;
@@ -134,8 +123,6 @@ public sealed class SettingsPage : UserControl
         _context = context;
         var settings = context.Services.Settings.Current;
 
-        _offerSaveToggle = Toggle(settings.OfferSavePasswords);
-        _autoLockCombo = Fluent.ComboBox(AutoLockLabels, AutoLockLabels[2], 160);
         _historyToggle = Toggle(settings.SaveHistory);
         _memorySaverToggle = Toggle(settings.MemorySaver);
         _autoUpdateToggle = Toggle(settings.AutoUpdateChromium);
@@ -247,8 +234,6 @@ public sealed class SettingsPage : UserControl
         {
             var settings = _context.Services.Settings.Current;
 
-            _offerSaveToggle.IsOn = settings.OfferSavePasswords;
-            _autoLockCombo.SelectedIndex = IndexOfAutoLock(settings.AutoLockMinutes);
             _historyToggle.IsOn = settings.SaveHistory;
             _memorySaverToggle.IsOn = settings.MemorySaver;
             _autoUpdateToggle.IsOn = settings.AutoUpdateChromium;
@@ -348,7 +333,6 @@ public sealed class SettingsPage : UserControl
         };
 
         AddSection(sectionHost, SettingsSection.Profiles, BuildProfilesSection());
-        AddSection(sectionHost, SettingsSection.Autofill, BuildAutofillSection());
         AddSection(sectionHost, SettingsSection.Import, BuildImportSection());
         AddSection(sectionHost, SettingsSection.Privacy, BuildPrivacySection());
         AddSection(sectionHost, SettingsSection.Performance, BuildPerformanceSection());
@@ -517,7 +501,7 @@ public sealed class SettingsPage : UserControl
         panel.Children.Add(_addProfileButton);
 
         panel.Children.Add(Fluent.Caption(
-            "The active profile is shown in the toolbar. Switching profiles reloads open web tabs with the new profile. Bookmarks, history, saved passwords, and settings are shared on this device.",
+            "The active profile is shown in the toolbar. Switching profiles reloads open web tabs with the new profile. Bookmarks, history, and settings are shared on this device.",
             wrap: true));
         return panel;
     }
@@ -645,7 +629,7 @@ public sealed class SettingsPage : UserControl
             XamlRoot = xamlRoot,
             Title = "Delete profile",
             Content = Fluent.Text(
-                $"Delete the {profile.Name} profile? Its cookies and site data stay on disk, but PBrowser stops using them. Bookmarks, history, saved passwords, and settings are kept.",
+                $"Delete the {profile.Name} profile? Its cookies and site data stay on disk, but PBrowser stops using them. Bookmarks, history, and settings are kept.",
                 13, null, Palette.TextSecondary, wrap: true),
             PrimaryButtonText = "Delete",
             CloseButtonText = "Cancel",
@@ -720,26 +704,6 @@ public sealed class SettingsPage : UserControl
     }
 
     // ------------------------------------------------------------------
-    // Autofill and passwords
-    // ------------------------------------------------------------------
-
-    private StackPanel BuildAutofillSection()
-    {
-        var panel = new StackPanel { Spacing = 18 };
-        panel.Children.Add(Header("Autofill and passwords", "Control how PBrowser saves logins and fills them on web pages."));
-
-        _openPasswordsButton = Fluent.SecondaryButton("Open password manager", (_, _) => _context.OpenPasswords(), glyph: "\uE8D7");
-
-        panel.Children.Add(Group("Passwords",
-            Row("Offer to save passwords", "When you sign in on a web page, PBrowser shows a prompt to save the login in its password vault. Private windows never offer to save passwords.", _offerSaveToggle),
-            Row("Auto-lock password vault", "Lock saved logins after a period without activity. The vault also locks when PBrowser closes.", _autoLockCombo)));
-        panel.Children.Add(Group("Saved passwords",
-            Row("Password manager", "View, edit, or remove saved logins, fill a saved login from the toolbar key button, or create a strong password.", _openPasswordsButton)));
-        panel.Children.Add(Fluent.Caption("Saved logins are encrypted on this device with AES-256-GCM and PBKDF2-SHA256. PBrowser never uploads them.", wrap: true));
-        return panel;
-    }
-
-    // ------------------------------------------------------------------
     // Import from other browsers
     // ------------------------------------------------------------------
 
@@ -757,7 +721,7 @@ public sealed class SettingsPage : UserControl
         panel.Children.Add(_importHost);
         panel.Children.Add(_importScanButton);
         panel.Children.Add(Fluent.Caption(
-            "Import copies the selected bookmarks, history, and saved passwords into PBrowser. Existing items are kept and duplicates are skipped. Saved passwords go into the PBrowser vault, so the vault must be unlocked. Recent Chrome and Edge versions can protect passwords with app-bound encryption; those logins cannot be imported. Nothing is uploaded.",
+            "Import copies the selected bookmarks and history into PBrowser. Existing items are kept and duplicates are skipped. Nothing is uploaded.",
             wrap: true));
         return panel;
     }
@@ -836,16 +800,10 @@ public sealed class SettingsPage : UserControl
 
         var bookmarksCheck = new CheckBox { Content = "Bookmarks and favorites", MinWidth = 0 };
         var historyCheck = new CheckBox { Content = "Browsing history", MinWidth = 0 };
-        var passwordsCheck = new CheckBox { Content = "Saved passwords", MinWidth = 0 };
         var checks = new StackPanel { Spacing = 2 };
         checks.Children.Add(bookmarksCheck);
         checks.Children.Add(historyCheck);
-        checks.Children.Add(passwordsCheck);
         panel.Children.Add(checks);
-
-        var availability = Fluent.Caption("", wrap: true);
-        availability.Visibility = Visibility.Collapsed;
-        panel.Children.Add(availability);
 
         void ApplyProfile()
         {
@@ -855,24 +813,6 @@ public sealed class SettingsPage : UserControl
             bookmarksCheck.IsChecked = profile.HasBookmarks;
             historyCheck.IsEnabled = profile.HasHistory;
             historyCheck.IsChecked = profile.HasHistory;
-            passwordsCheck.IsEnabled = profile.HasPasswords;
-            passwordsCheck.IsChecked = profile.HasPasswords;
-
-            if (browser.Family == BrowserFamily.Firefox)
-            {
-                availability.Text = "Firefox saved passwords cannot be imported because they use a different encryption. Bookmarks and history can be imported.";
-                availability.Visibility = Visibility.Visible;
-            }
-            else if (!profile.HasPasswords)
-            {
-                availability.Text = "No saved passwords were found in this profile.";
-                availability.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                availability.Text = "";
-                availability.Visibility = Visibility.Collapsed;
-            }
         }
 
         profileCombo.SelectionChanged += (_, _) => ApplyProfile();
@@ -884,7 +824,7 @@ public sealed class SettingsPage : UserControl
         var importButton = Fluent.SecondaryButton("Import", (_, _) => { }, glyph: "\uE8B5");
         importButton.HorizontalAlignment = HorizontalAlignment.Left;
         importButton.Click += async (_, _) => await ImportFromBrowserAsync(
-            browser, profileCombo, bookmarksCheck, historyCheck, passwordsCheck, importButton, resultText);
+            browser, profileCombo, bookmarksCheck, historyCheck, importButton, resultText);
 
         var actions = new StackPanel { Spacing = 8 };
         actions.Children.Add(importButton);
@@ -899,7 +839,6 @@ public sealed class SettingsPage : UserControl
         ComboBox profileCombo,
         CheckBox bookmarksCheck,
         CheckBox historyCheck,
-        CheckBox passwordsCheck,
         Button importButton,
         TextBlock resultText)
     {
@@ -907,45 +846,21 @@ public sealed class SettingsPage : UserControl
         var profile = browser.Profiles[index];
         var wantBookmarks = bookmarksCheck.IsEnabled && bookmarksCheck.IsChecked == true;
         var wantHistory = historyCheck.IsEnabled && historyCheck.IsChecked == true;
-        var wantPasswords = passwordsCheck.IsEnabled && passwordsCheck.IsChecked == true;
-        if (!wantBookmarks && !wantHistory && !wantPasswords)
+        if (!wantBookmarks && !wantHistory)
         {
             _context.Notify("Choose at least one item to import.", NoticeKind.Warning);
             return;
-        }
-
-        if (wantPasswords)
-        {
-            var xamlRoot = _context.GetXamlRoot();
-            if (xamlRoot is null)
-                return;
-            bool unlocked;
-            try
-            {
-                unlocked = await VaultDialogs.EnsureUnlockedAsync(xamlRoot, _context.Services.Vault);
-            }
-            catch (Exception ex)
-            {
-                _context.Notify("Could not unlock the password vault: " + ex.Message, NoticeKind.Error);
-                return;
-            }
-            if (!unlocked)
-            {
-                _context.Notify("Import cancelled because the password vault is locked.", NoticeKind.Informational);
-                return;
-            }
         }
 
         importButton.IsEnabled = false;
         resultText.Visibility = Visibility.Collapsed;
         try
         {
-            var selection = new BrowserImportSelection(wantBookmarks, wantHistory, wantPasswords);
+            var selection = new BrowserImportSelection(wantBookmarks, wantHistory, false);
             var data = await Task.Run(() => BrowserImportReader.Read(browser, profile, selection));
             var parts = new List<string>();
             var bookmarksAdded = 0;
             var historyAdded = 0;
-            var passwordsAdded = 0;
 
             if (wantBookmarks)
             {
@@ -957,25 +872,11 @@ public sealed class SettingsPage : UserControl
                 historyAdded = data.History.Count > 0 ? await _context.Services.History.ImportAsync(data.History) : 0;
                 parts.Add(historyAdded == 1 ? "1 history page" : $"{historyAdded} history pages");
             }
-            if (wantPasswords)
-            {
-                if (data.PasswordsLocked)
-                {
-                    parts.Add("saved passwords could not be read from this browser");
-                }
-                else
-                {
-                    passwordsAdded = data.Passwords.Count > 0 ? await _context.Services.Vault.ImportAsync(data.Passwords) : 0;
-                    parts.Add(passwordsAdded == 1 ? "1 saved password" : $"{passwordsAdded} saved passwords");
-                }
-            }
 
             var summary = $"Imported from {browser.Name}: " + string.Join(", ", parts) + ".";
             resultText.Text = summary;
             resultText.Visibility = Visibility.Visible;
             _context.Notify(summary, NoticeKind.Success);
-            if (passwordsAdded > 0)
-                _context.VaultStateChanged();
             if (bookmarksAdded > 0 || historyAdded > 0)
                 _context.SettingsChanged();
         }
@@ -1006,12 +907,11 @@ public sealed class SettingsPage : UserControl
 
         panel.Children.Add(Group("Browsing data",
             Row("Save browsing history", "Visited pages appear in history and on the new tab page. Private windows never save history.", _historyToggle),
-            Row("Clear browsing data", "Remove history, download records, and cookies and cached files from PBrowser. Bookmarks, settings, and saved passwords are kept.", _clearDataButton)));
+            Row("Clear browsing data", "Remove history, download records, and cookies and cached files from PBrowser. Bookmarks, settings, and profiles are kept.", _clearDataButton)));
         panel.Children.Add(Group("Reset browser",
-            Row("Reset browser", "Restore default settings and remove all bookmarks, history, downloads, passwords, and site data. This cannot be undone.", _resetBrowserButton)));
+            Row("Reset browser", "Restore default settings and remove all bookmarks, history, downloads, and site data. This cannot be undone.", _resetBrowserButton)));
         panel.Children.Add(Group("Security",
-            Row("Private windows", "InPrivate windows use a separate private session. History, cookies, and password save prompts are not saved. Downloads still go to disk."),
-            Row("Password vault", "Saved logins are encrypted on this device with AES-256-GCM and PBKDF2-SHA256 (600,000 iterations). The vault locks when PBrowser closes.")));
+            Row("Private windows", "InPrivate windows use a separate private session. History and cookies are not saved. Downloads still go to disk.")));
         return panel;
     }
 
@@ -1195,7 +1095,7 @@ public sealed class SettingsPage : UserControl
             ValueRow(".NET runtime", "The .NET runtime that runs PBrowser.", _dotnetText),
             ValueRow("Process architecture", "The CPU architecture of this PBrowser process.", _architectureText),
             ValueRow("Window material", "The backdrop that is active for this window.", _materialText),
-            Row("Data folder", "Settings, profiles, history, bookmarks, downloads, the encrypted vault, and WebView2 data are kept here.", openDataFolderButton, _dataFolderText)));
+            Row("Data folder", "Settings, profiles, history, bookmarks, downloads, and WebView2 data are kept here.", openDataFolderButton, _dataFolderText)));
         return panel;
     }
 
@@ -1223,18 +1123,6 @@ public sealed class SettingsPage : UserControl
 
     private void WireEvents()
     {
-        _offerSaveToggle.Toggled += async (_, _) =>
-        {
-            if (_loading) return;
-            var value = _offerSaveToggle.IsOn;
-            await SaveAsync(settings => settings.OfferSavePasswords = value);
-        };
-        _autoLockCombo.SelectionChanged += async (_, _) =>
-        {
-            if (_loading || _autoLockCombo.SelectedIndex < 0 || _autoLockCombo.SelectedIndex >= AutoLockValues.Length) return;
-            var minutes = AutoLockValues[_autoLockCombo.SelectedIndex];
-            await SaveAsync(settings => settings.AutoLockMinutes = minutes);
-        };
         _historyToggle.Toggled += async (_, _) =>
         {
             if (_loading) return;
@@ -1478,7 +1366,7 @@ public sealed class SettingsPage : UserControl
         var siteData = new CheckBox { Content = "Cookies and cached site data", IsChecked = true };
 
         var panel = new StackPanel { Spacing = 12, MinWidth = 360 };
-        panel.Children.Add(Fluent.Text("Choose what to remove. Bookmarks, settings, profiles, and saved passwords are kept.", 13, null, Palette.TextSecondary, wrap: true));
+        panel.Children.Add(Fluent.Text("Choose what to remove. Bookmarks, settings, and profiles are kept.", 13, null, Palette.TextSecondary, wrap: true));
         panel.Children.Add(history);
         panel.Children.Add(downloads);
         panel.Children.Add(siteData);
@@ -1535,7 +1423,7 @@ public sealed class SettingsPage : UserControl
         {
             XamlRoot = xamlRoot,
             Title = "Reset browser?",
-            Content = "This removes all bookmarks, history, downloads, passwords, site data, and settings. This cannot be undone.",
+            Content = "This removes all bookmarks, history, downloads, site data, and settings. This cannot be undone.",
             PrimaryButtonText = "Reset",
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Close
@@ -1558,7 +1446,6 @@ public sealed class SettingsPage : UserControl
             await _context.Services.Bookmarks.ClearAsync();
             await _context.Services.History.ClearAsync();
             await _context.Services.Downloads.ClearAsync();
-            _context.Services.Vault.Reset();
             _context.Services.SitePermissions.ClearAll();
             _context.Services.Sessions.Clear();
             _context.Services.Favicons.ClearAll();
@@ -1584,12 +1471,6 @@ public sealed class SettingsPage : UserControl
         {
             _context.Notify("Could not open the data folder: " + ex.Message, NoticeKind.Error);
         }
-    }
-
-    private static int IndexOfAutoLock(int minutes)
-    {
-        var index = Array.IndexOf(AutoLockValues, minutes);
-        return index >= 0 ? index : 2;
     }
 
     private static int LanguageIndex(string? code)

@@ -25,15 +25,6 @@ public sealed partial class MainWindow
         public DateTimeOffset LastUiUpdate { get; set; }
     }
 
-    private sealed class PendingCredential
-    {
-        public string Url { get; init; } = "";
-        public string SiteName { get; init; } = "";
-        public string Username { get; init; } = "";
-        public string Password { get; init; } = "";
-    }
-
-    private PendingCredential? _pendingCredential;
     // WebViews kept alive while a download from a closed tab is still running.
     private readonly Dictionary<Guid, WebView2> _detachedDownloadHosts = new();
     // Store extensions with an install running from a store page button.
@@ -230,7 +221,6 @@ public sealed partial class MainWindow
             UpdateAddressBarFromTab(force: true);
             UpdateNavigationButtons();
             UpdateStatusBar();
-            UpdateVaultUi();
             UpdateWindowTitle();
         }
 
@@ -294,7 +284,6 @@ public sealed partial class MainWindow
             UpdateAddressBarFromTab(force: true);
             UpdateNavigationButtons();
             UpdateStatusBar();
-            UpdateVaultUi();
             UpdateWindowTitle();
         }
     }
@@ -349,7 +338,6 @@ public sealed partial class MainWindow
         {
             UpdateAddressBarFromTab();
             UpdateNavigationButtons();
-            UpdateVaultUi();
             UpdateStatusBar();
         }
     }
@@ -419,7 +407,6 @@ public sealed partial class MainWindow
             UpdateAddressBarFromTab();
             UpdateNavigationButtons();
             UpdateStatusBar();
-            UpdateVaultUi();
             UpdateWindowTitle();
             if (_openHub is null && tab.WebView is not null && tab.Kind == BrowserTabKind.Web)
             {
@@ -443,11 +430,39 @@ public sealed partial class MainWindow
         catch { }
     }
 
-    private async Task UpdateHistoryTitleAsync(string url, string title)
+    // Title changes on dynamic pages can fire many times per second. Coalesce
+    // them into one history save after the title stops changing.
+    private readonly Dictionary<string, (string Url, string Title)> _pendingHistoryTitles = new();
+    private DispatcherTimer? _historyTitleTimer;
+
+    private Task UpdateHistoryTitleAsync(string url, string title)
     {
+        if (string.IsNullOrWhiteSpace(title) || !UrlHelper.IsHttpUrl(url))
+            return Task.CompletedTask;
+        _pendingHistoryTitles[UrlHelper.NormalizeForCompare(url)] = (url, title.Trim());
+        if (_historyTitleTimer is null)
+        {
+            _historyTitleTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
+            _historyTitleTimer.Tick += async (_, _) => await FlushHistoryTitlesAsync();
+        }
+        _historyTitleTimer.Stop();
+        _historyTitleTimer.Start();
+        return Task.CompletedTask;
+    }
+
+    private async Task FlushHistoryTitlesAsync()
+    {
+        _historyTitleTimer?.Stop();
+        if (_pendingHistoryTitles.Count == 0)
+            return;
+        var pending = _pendingHistoryTitles.Values.ToList();
+        _pendingHistoryTitles.Clear();
         try
         {
-            if (await _services.History.UpdateTitleAsync(url, title))
+            var changed = false;
+            foreach (var (url, title) in pending)
+                changed |= await _services.History.UpdateTitleAsync(url, title);
+            if (changed)
                 RefreshNewTabIfVisible();
         }
         catch { }
@@ -536,7 +551,7 @@ public sealed partial class MainWindow
 
     private void NotifyUnlessPrompt(string message, NoticeKind kind)
     {
-        if (_savePrompt.Visibility == Visibility.Visible || _findBar.Visibility == Visibility.Visible)
+        if (_findBar.Visibility == Visibility.Visible)
             return;
         ShowNotice(message, kind);
     }
@@ -575,7 +590,7 @@ public sealed partial class MainWindow
     }
 
     // ------------------------------------------------------------------
-    // Web messages: shortcuts, password capture
+    // Web messages: shortcuts, store installs, media state
     // ------------------------------------------------------------------
 
     private void OnWebMessageReceived(BrowserTab tab, CoreWebView2WebMessageReceivedEventArgs args)
@@ -607,16 +622,13 @@ public sealed partial class MainWindow
             if (type == "shortcut")
             {
                 var key = root.TryGetProperty("key", out var keyElement) ? keyElement.GetString() : null;
-                if (!string.IsNullOrEmpty(key) && ReferenceEquals(tab, _activeTab))
+                if (!string.IsNullOrEmpty(key) && ReferenceEquals(tab, _activeTab) && IsMessageFromTabOrigin(tab, args))
                     HandleShortcut(key!);
-            }
-            else if (type == "credentials-submitted")
-            {
-                if (root.TryGetProperty("payload", out var payload))
-                    HandleCredentialSubmitted(tab, payload);
             }
             else if (type == "install-store-extension")
             {
+                if (!IsStoreMessage(args))
+                    return;
                 var url = root.TryGetProperty("url", out var urlElement) ? urlElement.GetString() : null;
                 if (!string.IsNullOrWhiteSpace(url) &&
                     ExtensionStoreLinks.TryParse(url, ExtensionStore.ChromeWebStore, out var storeLink) && storeLink is not null)
@@ -629,34 +641,53 @@ public sealed partial class MainWindow
                 if (root.TryGetProperty("payload", out var mediaPayload))
                     HandleMediaState(tab, mediaPayload);
             }
-            else if (type == "password-query")
-            {
-                _ = HandlePasswordQueryAsync(tab);
-            }
-            else if (type == "unlock-vault")
-            {
-                var password = "";
-                if (root.TryGetProperty("payload", out var unlockPayload) &&
-                    unlockPayload.TryGetProperty("password", out var passwordElement))
-                    password = passwordElement.GetString() ?? "";
-                _ = HandleUnlockVaultAsync(tab, password);
-            }
-            else if (type == "password-fill")
-            {
-                var username = "";
-                if (root.TryGetProperty("payload", out var fillPayload) &&
-                    fillPayload.TryGetProperty("username", out var usernameElement))
-                    username = usernameElement.GetString() ?? "";
-                _ = HandlePasswordFillAsync(tab, username);
-            }
-            else if (type == "open-passwords")
-            {
-                try { DispatcherQueue?.TryEnqueue(() => OpenHub(HubSection.Passwords)); } catch { }
-            }
         }
         catch (JsonException)
         {
             // Ignore malformed messages from pages.
+        }
+    }
+
+    /// <summary>True when a page message comes from the top-level document of the tab.</summary>
+    private static bool IsMessageFromTabOrigin(BrowserTab tab, CoreWebView2WebMessageReceivedEventArgs args)
+    {
+        try
+        {
+            var source = args.Source ?? "";
+            if (!Uri.TryCreate(source, UriKind.Absolute, out var sourceUri))
+                return false;
+            if (sourceUri.Scheme != Uri.UriSchemeHttp &&
+                sourceUri.Scheme != Uri.UriSchemeHttps &&
+                sourceUri.Scheme != Uri.UriSchemeFile)
+                return false;
+            if (!Uri.TryCreate(tab.Url, UriKind.Absolute, out var tabUri))
+                return false;
+            return string.Equals(
+                sourceUri.GetLeftPart(UriPartial.Authority),
+                tabUri.GetLeftPart(UriPartial.Authority),
+                StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>True when a store install message comes from a supported extension store page.</summary>
+    private static bool IsStoreMessage(CoreWebView2WebMessageReceivedEventArgs args)
+    {
+        try
+        {
+            if (!Uri.TryCreate(args.Source ?? "", UriKind.Absolute, out var uri))
+                return false;
+            if (uri.Scheme != Uri.UriSchemeHttps)
+                return false;
+            var host = uri.Host.ToLowerInvariant();
+            return host is "chromewebstore.google.com" or "chrome.google.com" or "microsoftedge.microsoft.com";
+        }
+        catch
+        {
+            return false;
         }
     }
 
@@ -685,329 +716,12 @@ public sealed partial class MainWindow
         UpdateMediaUi();
     }
 
-    private async Task HandlePasswordQueryAsync(BrowserTab tab)
-    {
-        try
-        {
-            if (!_tabs.Contains(tab) || tab.Kind != BrowserTabKind.Web)
-                return;
-            var core = tab.WebView?.CoreWebView2;
-            if (core is null)
-                return;
-            if (!_services.Vault.IsUnlocked)
-            {
-                core.PostWebMessageAsJson(System.Text.Json.JsonSerializer.Serialize(new { source = "pbbrowser", type = "password-locked" }));
-                return;
-            }
-            var matches = _services.Vault.FindForUrl(tab.Url).Take(8).ToList();
-            if (matches.Count == 0)
-                return;
-            var payload = matches.Select(m => new { title = m.Title, username = m.Username }).ToArray();
-            var json = System.Text.Json.JsonSerializer.Serialize(new
-            {
-                source = "pbbrowser",
-                type = "password-list",
-                payload
-            });
-            core.PostWebMessageAsJson(json);
-        }
-        catch
-        {
-            // The autofill helper is an add-on; never let it break the page.
-        }
-    }
-
-    private async Task HandlePasswordFillAsync(BrowserTab tab, string username)
-    {
-        try
-        {
-            if (!_tabs.Contains(tab) || tab.Kind != BrowserTabKind.Web || !_services.Vault.IsUnlocked)
-                return;
-            var matches = _services.Vault.FindForUrl(tab.Url);
-            PasswordEntry? entry = matches.FirstOrDefault(e =>
-                string.Equals(e.Username ?? "", username, StringComparison.OrdinalIgnoreCase));
-            if (entry is null && matches.Count == 1)
-                entry = matches[0];
-            if (entry is null)
-                return;
-            await FillCredentialAsync(tab, entry);
-        }
-        catch
-        {
-            // Ignore fill failures.
-        }
-    }
-
-    private async Task HandleUnlockVaultAsync(BrowserTab tab, string password)
-    {
-        try
-        {
-            if (!_tabs.Contains(tab) || tab.Kind != BrowserTabKind.Web)
-                return;
-            var core = tab.WebView?.CoreWebView2;
-            if (core is null)
-                return;
-            var result = await _services.Vault.UnlockAsync(password);
-            if (result == VaultUnlockResult.Success)
-            {
-                await HandlePasswordQueryAsync(tab);
-            }
-            else
-            {
-                core.PostWebMessageAsJson(System.Text.Json.JsonSerializer.Serialize(new { source = "pbbrowser", type = "unlock-failed" }));
-            }
-        }
-        catch
-        {
-            // Ignore unlock failures from the page helper.
-        }
-    }
-
-    // ------------------------------------------------------------------
-    // Password manager: fill and save
-    // ------------------------------------------------------------------
-
-    private void OnPasswordButtonClick()
-    {
-        var tab = _activeTab;
-        if (tab is not { Kind: BrowserTabKind.Web } || !UrlHelper.IsHttpUrl(tab.Url) || !_services.Vault.IsUnlocked)
-        {
-            OpenHub(HubSection.Passwords);
-            return;
-        }
-
-        var matches = _services.Vault.FindForUrl(tab.Url);
-        if (matches.Count == 0)
-        {
-            OpenHub(HubSection.Passwords);
-            return;
-        }
-
-        if (matches.Count == 1)
-        {
-            _ = FillCredentialAsync(tab, matches[0]);
-            return;
-        }
-
-        var flyout = new MenuFlyout();
-        foreach (var entry in matches.Take(8))
-        {
-            var captured = entry;
-            var item = new MenuFlyoutItem
-            {
-                Text = string.IsNullOrWhiteSpace(captured.Username) ? captured.Title : $"{captured.Title} — {captured.Username}",
-                Icon = Fluent.Icon("\uE8D7", 14, Palette.TextPrimary)
-            };
-            item.Click += (_, _) => _ = FillCredentialAsync(tab, captured);
-            flyout.Items.Add(item);
-        }
-        flyout.Items.Add(new MenuFlyoutSeparator());
-        var manage = new MenuFlyoutItem
-        {
-            Text = "Manage passwords",
-            Icon = Fluent.Icon("\uE713", 14, Palette.TextPrimary)
-        };
-        manage.Click += (_, _) => OpenHub(HubSection.Passwords);
-        flyout.Items.Add(manage);
-        flyout.ShowAt(_passwordButton ?? (FrameworkElement)_menuButton);
-    }
-
-    private async Task FillCredentialAsync(BrowserTab tab, PasswordEntry entry)
-    {
-        try
-        {
-            CloseHub();
-            if (!ReferenceEquals(tab, _activeTab))
-                ActivateTab(tab);
-            if (!_tabs.Contains(tab) || tab.Kind != BrowserTabKind.Web || !UrlHelper.HostMatches(tab.Url, entry.Url))
-            {
-                ShowNotice("Open the saved site before filling this login.", NoticeKind.Warning);
-                return;
-            }
-
-            var core = await EnsureWebViewAsync(tab);
-            var script = BrowserScripts.BuildFillScript(entry.Username, entry.Password);
-            var result = await core.ExecuteScriptAsync(script);
-            var ok = string.Equals((result ?? "").Trim().Trim('"'), "true", StringComparison.OrdinalIgnoreCase);
-            _services.Vault.Touch();
-            if (ok)
-            {
-                DismissSavePrompt(clearPending: true);
-                ShowNotice("Filled saved login for " + UrlHelper.GetDisplayHost(entry.Url), NoticeKind.Success);
-            }
-            else
-            {
-                ShowNotice("No password field was found on this page. Open the site's sign-in page and try again.", NoticeKind.Warning);
-            }
-        }
-        catch (Exception ex)
-        {
-            ShowNotice("Could not fill the saved login: " + ex.Message, NoticeKind.Error);
-        }
-    }
-
     private void OnContainsFullScreenElementChanged(BrowserTab tab, CoreWebView2 core)
     {
         if (!ReferenceEquals(tab, _activeTab))
             return;
         _webFullScreen = core.ContainsFullScreenElement;
         ApplyFullScreenState();
-    }
-
-    private void HandleCredentialSubmitted(BrowserTab tab, JsonElement payload)
-    {
-        if (tab.IsPrivate || tab.Kind != BrowserTabKind.Web || !UrlHelper.IsHttpUrl(tab.Url))
-            return;
-        if (!_services.Settings.Current.OfferSavePasswords)
-            return;
-
-        var username = payload.TryGetProperty("username", out var userElement) ? userElement.GetString() ?? "" : "";
-        var password = payload.TryGetProperty("password", out var passElement) ? passElement.GetString() ?? "" : "";
-        username = username.Trim();
-        if (password.Length == 0)
-            return;
-
-        var update = false;
-        if (_services.Vault.IsUnlocked)
-        {
-            var existing = _services.Vault.FindForUrl(tab.Url)
-                .FirstOrDefault(e => string.Equals(e.Username ?? "", username, StringComparison.OrdinalIgnoreCase));
-            if (existing is not null && existing.Password == password)
-                return;
-            update = existing is not null;
-        }
-
-        ShowSavePrompt(tab.Url, username, password, update);
-    }
-
-    private void ShowSavePrompt(string url, string username, string password, bool update)
-    {
-        var site = UrlHelper.GetDisplayHost(url);
-        if (site.Length == 0)
-            site = "this site";
-
-        _pendingCredential = new PendingCredential
-        {
-            Url = url,
-            SiteName = site,
-            Username = username,
-            Password = password
-        };
-
-        _saveTitle.Text = update ? $"Update password for {site}?" : $"Save password for {site}?";
-        _saveSubtitle.Text = string.IsNullOrWhiteSpace(username) ? "PBrowser password manager" : username;
-        _savePrimaryLabel.Text = update ? "Update password" : "Save";
-        _savePrompt.Visibility = Visibility.Visible;
-        UpdateStripHost();
-        _savePromptTimer.Stop();
-        _savePromptTimer.Start();
-    }
-
-    private void DismissSavePrompt(bool clearPending)
-    {
-        _savePromptTimer.Stop();
-        _savePrompt.Visibility = Visibility.Collapsed;
-        if (clearPending)
-            _pendingCredential = null;
-        UpdateStripHost();
-    }
-
-    private async Task AcceptSavePromptAsync()
-    {
-        var credential = _pendingCredential;
-        if (credential is null)
-        {
-            DismissSavePrompt(clearPending: true);
-            return;
-        }
-        if (_isPrivateWindow || credential.Password.Length == 0)
-        {
-            DismissSavePrompt(clearPending: true);
-            return;
-        }
-
-        var xamlRoot = _root.XamlRoot;
-        if (xamlRoot is null)
-            return;
-
-        try
-        {
-            if (!await VaultDialogs.EnsureUnlockedAsync(xamlRoot, _services.Vault))
-                return;
-
-            var existing = _services.Vault.FindForUrl(credential.Url)
-                .FirstOrDefault(e => string.Equals(e.Username ?? "", credential.Username, StringComparison.OrdinalIgnoreCase));
-
-            if (existing is not null && existing.Password == credential.Password)
-            {
-                DismissSavePrompt(clearPending: true);
-                OnVaultChanged();
-                ShowNotice("That password is already saved.", NoticeKind.Informational);
-                return;
-            }
-
-            PasswordEntry entry;
-            if (existing is not null)
-            {
-                entry = existing;
-                entry.Password = credential.Password;
-            }
-            else
-            {
-                entry = new PasswordEntry
-                {
-                    Title = credential.SiteName,
-                    Url = UrlHelper.GetOrigin(credential.Url),
-                    Username = credential.Username,
-                    Password = credential.Password
-                };
-            }
-
-            await _services.Vault.SaveAsync(entry);
-            DismissSavePrompt(clearPending: true);
-            OnVaultChanged();
-            ShowNotice(existing is not null
-                ? $"Password updated for {credential.SiteName}"
-                : $"Password saved for {credential.SiteName}",
-                NoticeKind.Success);
-        }
-        catch (Exception ex)
-        {
-            DismissSavePrompt(clearPending: true);
-            ShowNotice("Could not save password: " + ex.Message, NoticeKind.Error);
-        }
-    }
-
-    private void OnVaultChanged()
-    {
-        UpdateVaultUi();
-        if (_hubView is not null)
-            _hubView.NotifyVaultChanged();
-        _settingsView?.Refresh();
-    }
-
-    private void UpdateVaultUi()
-    {
-        if (_passwordButton is null || _passwordGlyph is null)
-            return;
-
-        var tab = _activeTab;
-        var matches = tab is { Kind: BrowserTabKind.Web } && UrlHelper.IsHttpUrl(tab.Url) && _services.Vault.IsUnlocked
-            ? _services.Vault.FindForUrl(tab.Url)
-            : Array.Empty<PasswordEntry>();
-
-        // Icon-only toolbar button: show the match with the icon colour, not a background.
-        var hasMatch = matches.Count > 0;
-        _passwordGlyph.Foreground = hasMatch ? Palette.AccentText : Palette.TextPrimary;
-
-        var tooltip = hasMatch
-            ? $"Fill saved password ({matches.Count})"
-            : _services.Vault.IsUnlocked
-                ? "Passwords (vault unlocked)"
-                : _services.Vault.HasVault
-                    ? "Passwords (vault locked)"
-                    : "Passwords";
-        ToolTipService.SetToolTip(_passwordButton, tooltip);
     }
 
     // ------------------------------------------------------------------
@@ -1481,6 +1195,7 @@ public sealed partial class MainWindow
         if (extension is null)
             throw new InvalidOperationException("The extension was not found. Refresh the list and try again.");
         await extension.EnableAsync(enabled);
+        _ = RefreshPinnedExtensionInfoAsync();
     }
 
     private async Task RemoveExtensionAsync(string id)

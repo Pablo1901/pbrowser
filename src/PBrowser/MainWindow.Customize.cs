@@ -11,11 +11,10 @@ namespace PBrowser;
 
 // Toolbar and sidebar customization: which optional buttons are shown, where
 // they live (toolbar and/or sidebar), sidebar side and visibility, pinned apps,
-// and pinned extensions.
+// and the extensions menu.
 public sealed partial class MainWindow
 {
     private IReadOnlyList<BrowserExtensionItem> _knownExtensions = Array.Empty<BrowserExtensionItem>();
-    private string _extensionChromeSignature = "";
     private bool _loadingExtensionChrome;
     private static readonly (string Id, string Title, string Glyph, string Tooltip, HubSection? Section, bool AllowToolbar)[] ChromeItems =
     {
@@ -24,7 +23,6 @@ public sealed partial class MainWindow
         (BrowserItemIds.Bookmarks, "Bookmarks", "\uE734", "Bookmarks (Ctrl+Shift+O)", HubSection.Bookmarks, true),
         (BrowserItemIds.History, "History", "\uE81C", "History (Ctrl+H)", HubSection.History, true),
         (BrowserItemIds.Downloads, "Downloads", "\uE896", "Downloads (Ctrl+J)", HubSection.Downloads, true),
-        (BrowserItemIds.Passwords, "Passwords", "\uE8D7", "Passwords", HubSection.Passwords, true),
         (BrowserItemIds.Extensions, "Extensions", "\uEA86", "Extensions", HubSection.Extensions, true),
         (BrowserItemIds.Settings, "Settings", "\uE713", "Settings (Ctrl+,)", null, true)
     };
@@ -53,9 +51,7 @@ public sealed partial class MainWindow
             settings.ShowSidebar ? "1" : "0",
             settings.SidebarPosition ?? "",
             string.Join(",", settings.ToolbarItems ?? new List<string>()),
-            string.Join(",", settings.SidebarItems ?? new List<string>()),
-            string.Join(",", settings.PinnedToolbarExtensions ?? new List<string>()),
-            string.Join(",", settings.PinnedSidebarExtensions ?? new List<string>())
+            string.Join(",", settings.SidebarItems ?? new List<string>())
         };
         if (settings.PinnedApps is not null)
         {
@@ -91,7 +87,6 @@ public sealed partial class MainWindow
         RebuildSidebar();
         UpdateChromeVisibility();
         UpdateNavigationButtons();
-        UpdateVaultUi();
         UpdateRailState();
         _ = RefreshPinnedExtensionInfoAsync();
     }
@@ -103,8 +98,6 @@ public sealed partial class MainWindow
 
         _toolbarItemsPanel.Children.Clear();
         _homeButton = null;
-        _passwordButton = null;
-        _passwordGlyph = null;
 
         foreach (var id in _services.Settings.Current.ToolbarItems)
         {
@@ -113,11 +106,9 @@ public sealed partial class MainWindow
                 continue;
 
             Button button;
-            if (id == BrowserItemIds.Passwords)
+            if (id == BrowserItemIds.Extensions)
             {
-                _passwordGlyph = Fluent.Icon(meta.Value.Glyph, 16, Palette.TextPrimary);
-                button = Fluent.ToolbarButton(_passwordGlyph, meta.Value.Tooltip, (_, _) => OnPasswordButtonClick());
-                _passwordButton = button;
+                button = CreateExtensionsToolbarButton();
             }
             else if (id == BrowserItemIds.Home)
             {
@@ -138,8 +129,6 @@ public sealed partial class MainWindow
             }
             _toolbarItemsPanel.Children.Add(button);
         }
-
-        _toolbarItemsPanel.Children.Add(CreateExtensionsToolbarButton());
     }
 
     private void RebuildSidebar()
@@ -193,6 +182,10 @@ public sealed partial class MainWindow
                 _railSettingsButton = CreateRailButton(meta.Value.Glyph, meta.Value.Tooltip, () => OpenSettingsTab());
                 items.Children.Add(_railSettingsButton);
             }
+            else if (id == BrowserItemIds.Extensions)
+            {
+                items.Children.Add(CreateExtensionsRailButton());
+            }
             else if (meta.Value.Section is HubSection section)
             {
                 var button = CreateRailButton(meta.Value.Glyph, meta.Value.Tooltip, () => OpenHub(section));
@@ -204,10 +197,6 @@ public sealed partial class MainWindow
                 items.Children.Add(CreateRailButton(meta.Value.Glyph, meta.Value.Tooltip, GoHome));
             }
         }
-
-        if (settings.SidebarItems.Count > 0 || settings.PinnedApps.Count > 0)
-            items.Children.Add(new Border { Height = 1, Width = 24, Background = Palette.Divider, Margin = new Thickness(0, 4, 0, 4) });
-        items.Children.Add(CreateExtensionsRailButton());
 
         // The rail itself scrolls when many pinned apps or buttons are shown.
         var scroll = new ScrollViewer
@@ -273,19 +262,13 @@ public sealed partial class MainWindow
     }
 
     // ------------------------------------------------------------------
-    // Pinned extensions
+    // Extensions menu
     // ------------------------------------------------------------------
 
     private string GetExtensionDisplayName(string extensionId)
     {
         var match = _knownExtensions.FirstOrDefault(e => e.Id.Equals(extensionId, StringComparison.OrdinalIgnoreCase));
         return match is not null && !string.IsNullOrWhiteSpace(match.Name) ? match.Name : "Extension";
-    }
-
-    private Button CreateExtensionToolbarButton(string extensionId)
-    {
-        var name = GetExtensionDisplayName(extensionId);
-        return Fluent.ToolbarButton("\uEA86", $"{name} (extension)", (_, _) => OpenExtensionAction(extensionId));
     }
 
     private Button CreateExtensionsToolbarButton()
@@ -331,7 +314,12 @@ public sealed partial class MainWindow
         {
             foreach (var extension in _knownExtensions)
             {
-                var item = new MenuFlyoutItem { Text = extension.Name, Icon = Fluent.Icon("\uEA86", 14, Palette.TextPrimary) };
+                var item = new MenuFlyoutItem
+                {
+                    Text = extension.IsEnabled ? extension.Name : extension.Name + " (disabled)",
+                    Icon = Fluent.Icon("\uEA86", 14, Palette.TextPrimary),
+                    IsEnabled = extension.IsEnabled
+                };
                 var id = extension.Id;
                 item.Click += (_, _) => OpenExtensionAction(id);
                 flyout.Items.Add(item);
@@ -342,87 +330,6 @@ public sealed partial class MainWindow
         manage.Click += (_, _) => OpenHub(HubSection.Extensions);
         flyout.Items.Add(manage);
         flyout.ShowAt(placement);
-    }
-
-    private Button CreateExtensionRailButton(string extensionId)
-    {
-        var name = GetExtensionDisplayName(extensionId);
-        var tile = Fluent.Tile(name, null, 28);
-        var button = new Button
-        {
-            Content = tile,
-            Width = 40,
-            Height = 40,
-            MinWidth = 0,
-            MinHeight = 0,
-            Padding = new Thickness(0),
-            Background = _transparentBrush,
-            BorderThickness = new Thickness(0),
-            CornerRadius = new CornerRadius(8),
-            HorizontalContentAlignment = HorizontalAlignment.Center,
-            VerticalContentAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Center
-        };
-        ToolTipService.SetToolTip(button, $"{name} (extension)");
-        button.Click += (_, _) => OpenExtensionAction(extensionId);
-
-        var menu = new MenuFlyout();
-        var unpin = new MenuFlyoutItem
-        {
-            Text = "Unpin from sidebar",
-            Icon = Fluent.Icon("\uE74D", 14, Palette.TextPrimary)
-        };
-        unpin.Click += async (_, _) => await UnpinExtensionAsync(extensionId, toolbar: false);
-        menu.Items.Add(unpin);
-        button.ContextFlyout = menu;
-        return button;
-    }
-
-    /// <summary>Pins or unpins an extension on the toolbar and/or the sidebar.</summary>
-    private async Task SetExtensionPinnedAsync(string extensionId, bool toolbar, bool sidebar)
-    {
-        try
-        {
-            var updated = SettingsStore.Clone(_services.Settings.Current);
-            updated.PinnedToolbarExtensions = UpdatePinnedList(updated.PinnedToolbarExtensions, extensionId, toolbar);
-            updated.PinnedSidebarExtensions = UpdatePinnedList(updated.PinnedSidebarExtensions, extensionId, sidebar);
-            await _services.Settings.SaveAsync(updated);
-            OnSettingsChanged();
-            var name = GetExtensionDisplayName(extensionId);
-            var where = toolbar && sidebar ? "toolbar and sidebar" : toolbar ? "toolbar" : sidebar ? "sidebar" : "";
-            ShowNotice(where.Length == 0 ? $"{name} unpinned" : $"Pinned {name} to the {where}", NoticeKind.Success);
-        }
-        catch (Exception ex)
-        {
-            ShowNotice("Could not update pinned extensions: " + ex.Message, NoticeKind.Error);
-        }
-    }
-
-    private async Task UnpinExtensionAsync(string extensionId, bool toolbar)
-    {
-        try
-        {
-            var updated = SettingsStore.Clone(_services.Settings.Current);
-            if (toolbar)
-                updated.PinnedToolbarExtensions.RemoveAll(id => id.Equals(extensionId, StringComparison.OrdinalIgnoreCase));
-            else
-                updated.PinnedSidebarExtensions.RemoveAll(id => id.Equals(extensionId, StringComparison.OrdinalIgnoreCase));
-            await _services.Settings.SaveAsync(updated);
-            OnSettingsChanged();
-            ShowNotice(toolbar ? "Unpinned extension from the toolbar" : "Unpinned extension from the sidebar", NoticeKind.Informational);
-        }
-        catch (Exception ex)
-        {
-            ShowNotice("Could not update pinned extensions: " + ex.Message, NoticeKind.Error);
-        }
-    }
-
-    private static List<string> UpdatePinnedList(List<string> current, string extensionId, bool pinned)
-    {
-        var result = current.Where(id => !id.Equals(extensionId, StringComparison.OrdinalIgnoreCase)).ToList();
-        if (pinned)
-            result.Add(extensionId.ToLowerInvariant());
-        return result;
     }
 
     /// <summary>
@@ -454,34 +361,19 @@ public sealed partial class MainWindow
         OpenNewTab(url, background: false);
     }
 
-    /// <summary>Loads extension names for the pinned buttons and rebuilds them when they change.</summary>
+    /// <summary>Loads the extension list for the extensions menu.</summary>
     private async Task RefreshPinnedExtensionInfoAsync()
     {
-        var settings = _services.Settings.Current;
-        if (settings.PinnedToolbarExtensions.Count == 0 && settings.PinnedSidebarExtensions.Count == 0)
-            return;
         if (_loadingExtensionChrome)
             return;
         _loadingExtensionChrome = true;
         try
         {
-            var extensions = await GetExtensionsAsync();
-            var signature = string.Join("|", extensions
-                .OrderBy(e => e.Id, StringComparer.Ordinal)
-                .Select(e => $"{e.Id}:{e.Name}:{(e.IsEnabled ? "1" : "0")}"));
-            if (string.Equals(signature, _extensionChromeSignature, StringComparison.Ordinal))
-                return;
-            _extensionChromeSignature = signature;
-            _knownExtensions = extensions;
-            RebuildToolbarItems();
-            RebuildSidebar();
-            UpdateChromeVisibility();
-            UpdateNavigationButtons();
-            UpdateRailState();
+            _knownExtensions = await GetExtensionsAsync();
         }
         catch
         {
-            // Keep the generic extension icon when the extension list is unavailable.
+            // Keep the last known list when the extension list is unavailable.
         }
         finally
         {

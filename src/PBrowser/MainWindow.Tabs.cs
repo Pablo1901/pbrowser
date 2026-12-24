@@ -394,7 +394,6 @@ public sealed partial class MainWindow
         UpdateAddressBarFromTab(force: true);
         UpdateNavigationButtons();
         UpdateStatusBar();
-        UpdateVaultUi();
         UpdateWindowTitle();
         UpdateRailState();
         UpdateMediaUi();
@@ -780,7 +779,6 @@ public sealed partial class MainWindow
         UpdateAddressBarFromTab(force: true);
         UpdateNavigationButtons();
         UpdateStatusBar();
-        UpdateVaultUi();
         UpdateWindowTitle();
         UpdateMediaUi();
         UpdateRailState();

@@ -72,6 +72,29 @@ internal sealed class SystemMediaBridge : IDisposable
         }
     }
 
+    /// <summary>Updates only the timeline position, without rebuilding the metadata.</summary>
+    public void UpdatePosition(MediaSessionInfo info)
+    {
+        if (_disposed || info is null || info.DurationSeconds <= 0)
+            return;
+        try
+        {
+            var duration = TimeSpan.FromSeconds(Math.Max(0, info.DurationSeconds));
+            _smtc.UpdateTimelineProperties(new SystemMediaTransportControlsTimelineProperties
+            {
+                StartTime = TimeSpan.Zero,
+                EndTime = duration,
+                MinSeekTime = TimeSpan.Zero,
+                MaxSeekTime = duration,
+                Position = TimeSpan.FromSeconds(Math.Max(0, info.PositionSeconds))
+            });
+        }
+        catch
+        {
+            // The Windows overlay is optional; keep the toolbar control working.
+        }
+    }
+
     public void Clear()
     {
         if (_disposed)

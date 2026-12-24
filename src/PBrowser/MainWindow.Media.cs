@@ -40,6 +40,7 @@ public sealed partial class MainWindow
     private BrowserTab? _mediaTab;
     private SystemMediaBridge? _mediaBridge;
     private string _coverKey = "";
+    private string _mediaUiSignature = "";
     private int _coverVersion;
 
     private Button BuildMediaControl()
@@ -159,30 +160,57 @@ public sealed partial class MainWindow
             if (_mediaButton is null)
                 return;
             var tab = PickMediaTab();
-            _mediaTab = tab;
-            var info = tab?.Media;
-            if (tab is null || info is null)
+            if (tab is null || tab.Media is null)
             {
-                _mediaButton.Visibility = Visibility.Collapsed;
-                _coverKey = "";
-                _coverVersion++;
-                SetCover(null);
-                try
+                _mediaTab = null;
+                if (_mediaUiSignature.Length > 0 || _mediaButton.Visibility == Visibility.Visible)
                 {
-                    if (_mediaFlyout is { IsOpen: true })
-                        _mediaFlyout.Hide();
+                    _mediaUiSignature = "";
+                    _mediaButton.Visibility = Visibility.Collapsed;
+                    _coverKey = "";
+                    _coverVersion++;
+                    SetCover(null);
+                    try
+                    {
+                        if (_mediaFlyout is { IsOpen: true })
+                            _mediaFlyout.Hide();
+                    }
+                    catch { }
+                    UpdateWindowsMedia(null);
                 }
-                catch { }
-                UpdateWindowsMedia(null);
                 return;
             }
+
+            var info = tab.Media;
+            var signature = string.Join("|",
+                tab.Id.ToString("N"), info.Title, info.Artist, info.Album, info.ArtworkUrl,
+                info.IsPlaying ? "1" : "0", ((int)info.DurationSeconds).ToString(CultureInfo.InvariantCulture),
+                info.CanNext ? "1" : "0", info.CanPrevious ? "1" : "0");
+            var changed = !ReferenceEquals(tab, _mediaTab) || !string.Equals(signature, _mediaUiSignature, StringComparison.Ordinal);
+            _mediaTab = tab;
 
             _mediaGlyph.Foreground = info.IsPlaying ? Palette.AccentText : Palette.TextPrimary;
             ToolTipService.SetToolTip(_mediaButton, string.IsNullOrWhiteSpace(info.Title) ? "Media controls" : "Now playing: " + info.Title);
             _mediaButton.Visibility = Visibility.Visible;
-            UpdateMediaFlyout();
-            UpdateCover(info, tab);
-            UpdateWindowsMedia(info);
+            if (changed)
+            {
+                _mediaUiSignature = signature;
+                UpdateMediaFlyout();
+                UpdateCover(info, tab);
+                UpdateWindowsMedia(info);
+            }
+            else
+            {
+                // Position changes every second; only the time text and the
+                // Windows timeline need an update, not the whole media UI.
+                if (_mediaFlyout is { IsOpen: true })
+                {
+                    _mediaFlyoutTime.Text = info.DurationSeconds > 0
+                        ? FormatMediaTime(info.PositionSeconds) + " / " + FormatMediaTime(info.DurationSeconds)
+                        : "";
+                }
+                _mediaBridge?.UpdatePosition(info);
+            }
         }
         catch
         {

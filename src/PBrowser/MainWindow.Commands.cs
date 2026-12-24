@@ -476,7 +476,6 @@ public sealed partial class MainWindow
             return;
         var anyVisible =
             _noticeBar.Visibility == Visibility.Visible ||
-            _savePrompt.Visibility == Visibility.Visible ||
             _findBar.Visibility == Visibility.Visible;
         var show = _isFullScreen
             ? _findBar.Visibility == Visibility.Visible
@@ -604,7 +603,6 @@ public sealed partial class MainWindow
             NavigateInCurrentTab = url => NavigateInActiveTab(url),
             OpenNewTab = url => OpenNewTab(url, background: false),
             CopyText = (text, message) => CopyToClipboardWithNotice(text, message),
-            VaultStateChanged = OnVaultChanged,
             SettingsChanged = OnSettingsChanged,
             CustomizeChromeAsync = ShowCustomizeDialogAsync,
             ClearBrowsingDataAsync = ClearBrowsingDataAsync,
@@ -614,14 +612,12 @@ public sealed partial class MainWindow
             CheckForChromiumUpdatesAsync = CheckForChromiumUpdatesManuallyAsync,
             GetAppUpdateSummary = GetAppUpdateSummary,
             CheckForAppUpdatesAsync = CheckForAppUpdatesManuallyAsync,
-            OpenPasswords = () => OpenHub(HubSection.Passwords),
             SwitchProfileAsync = SwitchProfileAsync,
             GetExtensionsAsync = GetExtensionsAsync,
             PickExtensionFolderAsync = PickExtensionFolderAsync,
             InstallExtensionAsync = InstallExtensionAsync,
             SetExtensionEnabledAsync = SetExtensionEnabledAsync,
             RemoveExtensionAsync = RemoveExtensionAsync,
-            SetExtensionPinnedAsync = SetExtensionPinnedAsync,
             InstallStoreExtensionAsync = InstallStoreExtensionAsync,
             DownloadActionAsync = DownloadActionAsync,
             RemoveDownloadAsync = RemoveDownloadAsync,

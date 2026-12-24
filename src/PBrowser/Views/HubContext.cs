@@ -12,7 +12,6 @@ public sealed class HubContext
     public required Action<string> NavigateInCurrentTab { get; init; }
     public required Action<string> OpenNewTab { get; init; }
     public required Action<string, string> CopyText { get; init; }
-    public required Action VaultStateChanged { get; init; }
     public required Action SettingsChanged { get; init; }
     public required Func<Task> CustomizeChromeAsync { get; init; }
     public required Func<bool, bool, bool, Task> ClearBrowsingDataAsync { get; init; }
@@ -22,7 +21,6 @@ public sealed class HubContext
     public required Func<Task> CheckForChromiumUpdatesAsync { get; init; }
     public required Func<string> GetAppUpdateSummary { get; init; }
     public required Func<Task> CheckForAppUpdatesAsync { get; init; }
-    public required Action OpenPasswords { get; init; }
     public required Func<string, Task> SwitchProfileAsync { get; init; }
 
     public required Func<Task<IReadOnlyList<BrowserExtensionItem>>> GetExtensionsAsync { get; init; }
@@ -30,7 +28,6 @@ public sealed class HubContext
     public required Func<string, Task> InstallExtensionAsync { get; init; }
     public required Func<string, bool, Task> SetExtensionEnabledAsync { get; init; }
     public required Func<string, Task> RemoveExtensionAsync { get; init; }
-    public required Func<string, bool, bool, Task> SetExtensionPinnedAsync { get; init; }
     public required Func<ExtensionStoreLink, IProgress<ExtensionDownloadProgress>?, Task<ExtensionInstallResult>> InstallStoreExtensionAsync { get; init; }
 
     public required Func<string, DownloadAction, Task> DownloadActionAsync { get; init; }

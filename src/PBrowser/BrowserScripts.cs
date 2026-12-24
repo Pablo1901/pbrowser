@@ -67,78 +67,6 @@ public static class BrowserScripts
         """;
 
     /// <summary>
-    /// Detects submitted login forms and sends the username/password pair to
-    /// the password manager. The script never stores anything itself.
-    /// </summary>
-    public const string PasswordCaptureScript = """
-        (() => {
-          if (window.top !== window) return;
-          if (!window.chrome || !window.chrome.webview) return;
-
-          const isVisible = (el) => {
-            if (!el || el.disabled || el.readOnly) return false;
-            const r = el.getBoundingClientRect();
-            const s = getComputedStyle(el);
-            return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none';
-          };
-
-          const readCredential = () => {
-            const passwords = Array.from(document.querySelectorAll('input[type="password"]')).filter(isVisible);
-            if (passwords.length === 0) return null;
-            const pw = passwords.find(p => p.value && p.value.length > 0);
-            if (!pw) return null;
-
-            const scope = pw.form || document;
-            const inputs = Array.from(scope.querySelectorAll('input')).filter(isVisible);
-            const idx = inputs.indexOf(pw);
-            const before = idx > 0 ? inputs.slice(0, idx) : inputs.filter(i => i !== pw);
-            const userCandidates = before.filter(i =>
-              ['email', 'text', 'tel', ''].includes((i.type || '').toLowerCase()) &&
-              i.value && i.value.trim().length > 0);
-
-            const hinted = userCandidates.find(i => {
-              const hint = ((i.name || '') + ' ' + (i.id || '') + ' ' + (i.autocomplete || '')).toLowerCase();
-              return /user|email|login|account|phone|identifier/.test(hint);
-            });
-            const pick = hinted || userCandidates[userCandidates.length - 1];
-            const username = pick ? pick.value.trim() : '';
-
-            return { username: username, password: pw.value, url: location.href };
-          };
-
-          let lastKey = '';
-          let lastSentAt = 0;
-          const send = () => {
-            const cred = readCredential();
-            if (!cred) return;
-            const key = cred.username + '\u0001' + cred.password;
-            const now = Date.now();
-            if (key === lastKey && now - lastSentAt < 1500) return;
-            lastKey = key;
-            lastSentAt = now;
-            window.chrome.webview.postMessage({ source: 'pbbrowser', type: 'credentials-submitted', payload: cred });
-          };
-
-          document.addEventListener('submit', (e) => {
-            if (e.target && e.target.closest && e.target.closest('[data-pb-dropdown]')) return;
-            setTimeout(send, 25);
-          }, true);
-          document.addEventListener('click', (e) => {
-            const target = e.target;
-            if (target && target.closest && target.closest('[data-pb-dropdown]')) return;
-            const el = target && target.closest
-              ? target.closest('button, input[type="submit"], input[type="image"], [role="button"]')
-              : null;
-            if (el) setTimeout(send, 250);
-          }, true);
-          document.addEventListener('keydown', (e) => {
-            if (e.target && e.target.closest && e.target.closest('[data-pb-dropdown]')) return;
-            if (e.key === 'Enter' && !e.isComposing) setTimeout(send, 90);
-          }, true);
-        })();
-        """;
-
-    /// <summary>
     /// Runs on Chrome Web Store and Microsoft Edge Add-ons detail pages. WebView2
     /// cannot install an extension from a store page by itself, so the script
     /// replaces the store's own install button text with "Install in PBrowser"
@@ -293,60 +221,6 @@ public static class BrowserScripts
         return $"(() => {{ try {{ document.documentElement.style.zoom = '{value}'; }} catch (e) {{}} }})()";
     }
 
-    /// <summary>Returns true when a visible password field was filled.</summary>
-    public static string BuildFillScript(string username, string password)
-    {
-        var payload = JsonSerializer.Serialize(new { username, password });
-        return $$"""
-            (() => {
-              const cred = {{payload}};
-              const isVisible = (el) => {
-                if (!el || el.disabled || el.readOnly) return false;
-                const r = el.getBoundingClientRect();
-                const s = getComputedStyle(el);
-                return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none';
-              };
-              const setValue = (el, value) => {
-                const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-                const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
-                setter.call(el, value);
-                el.dispatchEvent(new Event('input', { bubbles: true }));
-                el.dispatchEvent(new Event('change', { bubbles: true }));
-              };
-
-              const passwords = Array.from(document.querySelectorAll('input[type="password"]')).filter(isVisible);
-              if (passwords.length === 0) {
-                // Pages such as Google's sign-in split the email and password
-                // steps. Fill the identifier field when there is no password box.
-                const identifier = Array.from(document.querySelectorAll('input')).filter(isVisible).find(i => {
-                  const type = (i.type || '').toLowerCase();
-                  if (!['email', 'text', 'tel', ''].includes(type)) return false;
-                  const hint = ((i.name || '') + ' ' + (i.id || '') + ' ' + (i.autocomplete || '')).toLowerCase();
-                  return /user|email|login|account|phone|identifier/.test(hint);
-                });
-                if (identifier && cred.username) { setValue(identifier, cred.username); identifier.focus(); return true; }
-                return false;
-              }
-              const pw = passwords[passwords.length - 1];
-              const scope = pw.form || document;
-              const inputs = Array.from(scope.querySelectorAll('input')).filter(isVisible);
-              const idx = inputs.indexOf(pw);
-              const before = idx > 0 ? inputs.slice(0, idx) : inputs.filter(i => i !== pw);
-              const userCandidates = before.filter(i => ['email', 'text', 'tel', ''].includes((i.type || '').toLowerCase()));
-              const hinted = userCandidates.find(i => {
-                const hint = ((i.name || '') + ' ' + (i.id || '') + ' ' + (i.autocomplete || '')).toLowerCase();
-                return /user|email|login|account|phone|identifier/.test(hint);
-              });
-              const user = hinted || userCandidates[userCandidates.length - 1];
-
-              if (cred.username && user) setValue(user, cred.username);
-              setValue(pw, cred.password);
-              pw.focus();
-              return true;
-            })();
-            """;
-    }
-
     public static string BuildFindScript(string query, bool backwards)
     {
         var q = JsonSerializer.Serialize(query);
@@ -465,9 +339,11 @@ public static class BrowserScripts
 
           let lastKey = '';
           let lastSentAt = 0;
+          let lastPlaying = false;
           const send = (force) => {
             try {
               const state = snapshot();
+              lastPlaying = state.playing;
               const key = [state.title, state.artist, state.album, state.artwork, state.playing,
                 Math.round(state.position), Math.round(state.duration), state.canNext, state.canPrevious].join('|');
               const now = Date.now();
@@ -482,7 +358,9 @@ public static class BrowserScripts
           ['play', 'pause', 'ended', 'seeking', 'seeked', 'loadedmetadata', 'durationchange', 'emptied'].forEach((name) => {
             document.addEventListener(name, () => setTimeout(() => send(true), 60), true);
           });
-          setInterval(() => send(false), 1000);
+          // Only poll for position while something plays. Frames without media
+          // (for example ads in iframes) do no DOM work every second.
+          setInterval(() => { if (lastPlaying) send(false); }, 1000);
           setTimeout(() => send(true), 400);
 
           window.__pbMedia = {
@@ -537,114 +415,6 @@ public static class BrowserScripts
               reader.readAsDataURL(blob);
             });
           } catch (e) { return ''; }
-        })()
-        """;
-
-    /// <summary>Injects a small dropdown under login fields listing saved passwords for the site.</summary>
-    public const string PasswordAutofillScript = """
-        (() => {
-          if (!window.chrome || !window.chrome.webview) return;
-
-          let activeInput = null;
-          let dropdown = null;
-
-          const hideDropdown = () => {
-            if (dropdown) { try { dropdown.remove(); } catch (e) {} dropdown = null; }
-          };
-
-          const fillFrom = (username) => {
-            try {
-              window.chrome.webview.postMessage({ source: 'pbbrowser', type: 'password-fill', payload: { username: username, url: location.href } });
-            } catch (e) {}
-          };
-
-          const showDropdown = (items) => {
-            hideDropdown();
-            if (!items || !items.length || !activeInput) return;
-            const rect = activeInput.getBoundingClientRect();
-            dropdown = document.createElement('div');
-            dropdown.setAttribute('data-pb-dropdown', '1');
-            dropdown.style.cssText = 'position:fixed;z-index:2147483647;left:' + rect.left + 'px;top:' + (rect.bottom + 4) + 'px;min-width:220px;max-width:320px;background:Canvas;color:CanvasText;border:1px solid GrayText;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:4px;font-family:system-ui,sans-serif;font-size:13px;';
-            items.forEach((item) => {
-              const btn = document.createElement('button');
-              btn.type = 'button';
-              btn.textContent = item.username ? (item.title + ' — ' + item.username) : item.title;
-              btn.style.cssText = 'display:block;width:100%;text-align:left;border:0;background:transparent;padding:8px 10px;border-radius:6px;cursor:pointer;color:CanvasText;';
-              btn.onmouseenter = () => { btn.style.background = 'Highlight'; btn.style.color = 'HighlightText'; };
-              btn.onmouseleave = () => { btn.style.background = 'transparent'; btn.style.color = 'CanvasText'; };
-              btn.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); if (item.username === '__unlock__') { try { window.chrome.webview.postMessage({ source: 'pbbrowser', type: 'open-passwords', payload: {} }); } catch (e) {} hideDropdown(); return; } fillFrom(item.username || ''); hideDropdown(); };
-              dropdown.appendChild(btn);
-            });
-            const manage = document.createElement('button');
-            manage.type = 'button';
-            manage.textContent = 'Manage passwords';
-            manage.style.cssText = 'display:block;width:100%;text-align:left;border:0;background:transparent;padding:8px 10px;border-radius:6px;cursor:pointer;color:CanvasText;';
-            manage.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); try { window.chrome.webview.postMessage({ source: 'pbbrowser', type: 'open-passwords', payload: {} }); } catch (e) {} hideDropdown(); };
-            dropdown.appendChild(manage);
-            document.body.appendChild(dropdown);
-          };
-
-          const showUnlockDropdown = () => {
-            hideDropdown();
-            if (!activeInput) return;
-            const rect = activeInput.getBoundingClientRect();
-            dropdown = document.createElement('div');
-            dropdown.setAttribute('data-pb-dropdown', '1');
-            dropdown.style.cssText = 'position:fixed;z-index:2147483647;left:' + rect.left + 'px;top:' + (rect.bottom + 4) + 'px;min-width:240px;max-width:320px;background:Canvas;color:CanvasText;border:1px solid GrayText;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:10px;font-family:system-ui,sans-serif;font-size:13px;';
-            const title = document.createElement('div');
-            title.textContent = 'Unlock password vault';
-            title.style.cssText = 'margin-bottom:8px;font-weight:600;';
-            dropdown.appendChild(title);
-            const input = document.createElement('input');
-            input.type = 'password';
-            input.placeholder = 'Master password';
-            input.style.cssText = 'width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid GrayText;border-radius:6px;background:Canvas;color:CanvasText;margin-bottom:8px;';
-            dropdown.appendChild(input);
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.textContent = 'Unlock';
-            btn.style.cssText = 'width:100%;padding:6px 8px;border:0;border-radius:6px;background:Highlight;color:HighlightText;cursor:pointer;';
-            btn.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); try { window.chrome.webview.postMessage({ source: 'pbbrowser', type: 'unlock-vault', payload: { password: input.value } }); } catch (e) {} };
-            dropdown.appendChild(btn);
-            document.body.appendChild(dropdown);
-            input.focus();
-          };
-
-          try {
-            window.chrome.webview.addEventListener('message', (e) => {
-              const msg = e && e.data;
-              if (!msg || msg.source !== 'pbbrowser') return;
-              if (msg.type === 'password-locked') {
-                showUnlockDropdown();
-              }
-              if (msg.type === 'unlock-failed') {
-                hideDropdown();
-                showUnlockDropdown();
-              }
-              if (msg.type === 'password-list') showDropdown(msg.payload);
-            });
-          } catch (e) {}
-
-          const requestPasswords = () => {
-            try { window.chrome.webview.postMessage({ source: 'pbbrowser', type: 'password-query', payload: { url: location.href } }); } catch (e) {}
-          };
-
-          document.addEventListener('focusin', (e) => {
-            const t = e && e.target;
-            if (!t || t.tagName !== 'INPUT') return;
-            if (dropdown && dropdown.contains(t)) return;
-            const type = (t.type || '').toLowerCase();
-            if (type !== 'password' && type !== 'text' && type !== 'email' && type !== 'tel') return;
-            if (!document.querySelector('input[type="password"]')) return;
-            activeInput = t;
-            requestPasswords();
-          }, true);
-
-          document.addEventListener('click', (e) => {
-            if (dropdown && !dropdown.contains(e.target) && e.target !== activeInput) hideDropdown();
-          }, true);
-          window.addEventListener('scroll', hideDropdown, true);
-          window.addEventListener('resize', hideDropdown, true);
         })()
         """;
 

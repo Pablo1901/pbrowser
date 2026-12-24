@@ -191,7 +191,7 @@ public sealed class HistoryPage : UserControl
         var confirmed = await VaultDialogs.ConfirmAsync(
             xamlRoot,
             "Clear browsing history?",
-            "This removes every page from PBrowser history on this device. Bookmarks and saved passwords are not affected.",
+            "This removes every page from PBrowser history on this device. Bookmarks are not affected.",
             "Clear history");
         if (!confirmed)
             return;

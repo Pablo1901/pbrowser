@@ -74,8 +74,6 @@ public sealed partial class MainWindow : Window
     private FontIcon _reloadGlyph = null!;
     private StackPanel _toolbarItemsPanel = null!;
     private Button? _homeButton;
-    private Button? _passwordButton;
-    private FontIcon? _passwordGlyph;
     private Grid _profileAvatarHost = null!;
     private Button _profileButton = null!;
     private Button _menuButton = null!;
@@ -87,6 +85,7 @@ public sealed partial class MainWindow : Window
     private ListView _suggestionsList = null!;
     private readonly List<SuggestionItem> _suggestions = new();
     private int _suggestionIndex = -1;
+    private CancellationTokenSource? _suggestionsCts;
 
     // Main content
     private Grid _mainRow = null!;
@@ -111,18 +110,12 @@ public sealed partial class MainWindow : Window
     private TextBlock _statusText = null!;
     private TextBlock _zoomText = null!;
 
-    // Strip: notices, save-password prompt, find bar
+    // Strip: notices, find bar
     private InfoBar _noticeBar = null!;
     private DispatcherTimer _noticeTimer = null!;
-    private Border _savePrompt = null!;
-    private TextBlock _saveTitle = null!;
-    private TextBlock _saveSubtitle = null!;
-    private TextBlock _savePrimaryLabel = null!;
-    private DispatcherTimer _savePromptTimer = null!;
     private Border _findBar = null!;
     private TextBox _findBox = null!;
     private TextBlock _findStatus = null!;
-    private DispatcherTimer _autoLockTimer = null!;
     private DispatcherTimer _sessionTimer = null!;
 
     // Menu
@@ -391,6 +384,24 @@ public sealed partial class MainWindow : Window
         CheckRuntime();
         _ = RunAutomaticAppUpdateAsync(immediate: false);
         _ = RefreshPinnedExtensionInfoAsync();
+    }
+
+    private bool _titleBarPassthroughScheduled;
+
+    private void ScheduleTitleBarPassthrough()
+    {
+        if (_titleBarPassthroughScheduled)
+            return;
+        _titleBarPassthroughScheduled = true;
+        var queue = _root.DispatcherQueue;
+        if (queue is null || !queue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            _titleBarPassthroughScheduled = false;
+            UpdateTitleBarPassthrough();
+        }))
+        {
+            _titleBarPassthroughScheduled = false;
+        }
     }
 
     private void UpdateTitleBarPassthrough()
@@ -861,9 +872,9 @@ public sealed partial class MainWindow : Window
         _tabPanel.SizeChanged += (_, _) => UpdateTitleBarPassthrough();
         // LayoutUpdated runs after every arrange pass. When the strip does not
         // overflow, adding, removing or moving a tab changes no panel or window
-        // size, so SizeChanged never fires; without this hook the new tab and
-        // the shifted tabs kept stale passthrough rects and lost mouse input.
-        _tabPanel.LayoutUpdated += (_, _) => UpdateTitleBarPassthrough();
+        // size, so SizeChanged never fires. Coalesce those passes into one low
+        // priority update so the rect math does not run on every frame.
+        _tabPanel.LayoutUpdated += (_, _) => ScheduleTitleBarPassthrough();
 
         return row;
     }
@@ -895,7 +906,7 @@ public sealed partial class MainWindow : Window
         AddToolbarChild(bar, _reloadButton, 2);
 
         // Customizable toolbar buttons (Home, Bookmarks, History, Downloads,
-        // Passwords, Extensions, Settings) sit between Reload and the address bar.
+        // Extensions, Settings) sit between Reload and the address bar.
         _toolbarItemsPanel = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -1228,72 +1239,6 @@ public sealed partial class MainWindow : Window
         };
         _stripHost.Children.Add(_noticeBar);
 
-        // Save-password prompt
-        var promptGrid = new Grid { ColumnSpacing = 10 };
-        promptGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        promptGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        promptGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        var keyTile = new Border
-        {
-            Width = 32,
-            Height = 32,
-            CornerRadius = new CornerRadius(8),
-            Background = Palette.AccentSubtle,
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = Fluent.Icon("\uE8D7", 15, Palette.AccentText)
-        };
-        Grid.SetColumn(keyTile, 0);
-        promptGrid.Children.Add(keyTile);
-
-        var promptText = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
-        _saveTitle = Fluent.Strong("Save password?", 13, Palette.TextPrimary, ellipsis: true);
-        _saveSubtitle = Fluent.Caption("", ellipsis: true);
-        promptText.Children.Add(_saveTitle);
-        promptText.Children.Add(_saveSubtitle);
-        Grid.SetColumn(promptText, 1);
-        promptGrid.Children.Add(promptText);
-
-        var promptActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-        _savePrimaryLabel = Fluent.Text("Save", 13, Microsoft.UI.Text.FontWeights.SemiBold, Palette.OnAccent);
-        var primaryContent = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-        primaryContent.Children.Add(_savePrimaryLabel);
-        var saveButton = new Button
-        {
-            Content = primaryContent,
-            CornerRadius = new CornerRadius(6),
-            Padding = new Thickness(14, 6, 14, 6),
-            MinHeight = 30,
-            MinWidth = 0
-        };
-        if (Application.Current.Resources.TryGetValue("AccentButtonStyle", out var style) && style is Style accentStyle)
-            saveButton.Style = accentStyle;
-        saveButton.Click += async (_, _) => await AcceptSavePromptAsync();
-        promptActions.Children.Add(saveButton);
-
-        var notNow = Fluent.SecondaryButton("Not now", (_, _) => DismissSavePrompt(clearPending: true));
-        notNow.Padding = new Thickness(12, 6, 12, 6);
-        notNow.MinHeight = 30;
-        promptActions.Children.Add(notNow);
-
-        var closePrompt = Fluent.IconButton("\uE711", "Close", (_, _) => DismissSavePrompt(clearPending: true), 10, 28, 28);
-        promptActions.Children.Add(closePrompt);
-
-        Grid.SetColumn(promptActions, 2);
-        promptGrid.Children.Add(promptActions);
-
-        _savePrompt = new Border
-        {
-            Background = Palette.CardBackgroundStrong,
-            BorderBrush = Palette.CardStroke,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(10, 8, 10, 8),
-            Child = promptGrid,
-            Visibility = Visibility.Collapsed
-        };
-        _stripHost.Children.Add(_savePrompt);
-
         // Find bar
         var findPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         findPanel.Children.Add(Fluent.Icon("\uE721", 14, Palette.TextSecondary));
@@ -1455,23 +1400,6 @@ public sealed partial class MainWindow : Window
         _noticeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
         _noticeTimer.Tick += (_, _) => HideNotice();
 
-        _savePromptTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
-        _savePromptTimer.Tick += (_, _) => DismissSavePrompt(clearPending: true);
-
-        _autoLockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(20) };
-        _autoLockTimer.Tick += (_, _) =>
-        {
-            var minutes = _services.Settings.Current.AutoLockMinutes;
-            if (minutes <= 0 || !_services.Vault.IsUnlocked)
-                return;
-            if (_services.Vault.LockIfIdle(TimeSpan.FromMinutes(minutes)))
-            {
-                OnVaultChanged();
-                ShowNotice("Password vault locked after inactivity.", NoticeKind.Informational);
-            }
-        };
-        _autoLockTimer.Start();
-
         // Session saves are coalesced: the timer restarts on every change and
         // fires once after the user stops opening tabs and pages.
         _sessionTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
@@ -1496,8 +1424,6 @@ public sealed partial class MainWindow : Window
         try { _mediaBridge?.Dispose(); } catch { }
         _mediaBridge = null;
         _noticeTimer.Stop();
-        _savePromptTimer.Stop();
-        _autoLockTimer.Stop();
         _services.NewBrowserVersionAvailable -= OnNewBrowserVersionAvailable;
 
         foreach (var tab in _tabs.ToList())
@@ -1520,6 +1446,5 @@ public sealed partial class MainWindow : Window
             _extensionHostWebView = null;
         }
         _downloadOperations.Clear();
-        _pendingCredential = null;
     }
 }

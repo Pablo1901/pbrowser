@@ -5,7 +5,6 @@ public enum HubSection
     Bookmarks,
     History,
     Downloads,
-    Passwords,
     Extensions
 }
 

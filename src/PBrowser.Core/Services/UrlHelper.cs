@@ -44,7 +44,6 @@ public sealed record InternalPage(InternalPageKind Kind, string Url, string Sect
     public static string SettingsSectionTitle(string? section) => section switch
     {
         "profiles" => "Profiles",
-        "autofill" => "Autofill and passwords",
         "privacy" => "Privacy and security",
         "performance" => "Performance",
         "appearance" => "Appearance",
@@ -59,7 +58,7 @@ public sealed record InternalPage(InternalPageKind Kind, string Url, string Sect
 
 /// <summary>
 /// Turns omnibox text into a web address or a search URL, and provides the
-/// URL normalisation rules shared by history, bookmarks and password matching.
+/// URL normalisation rules shared by history and bookmarks.
 /// </summary>
 public static class UrlHelper
 {
@@ -69,7 +68,6 @@ public static class UrlHelper
     public const string HistoryUrl = "pbbrowser://history";
     public const string DownloadsUrl = "pbbrowser://downloads";
     public const string BookmarksUrl = "pbbrowser://bookmarks";
-    public const string PasswordsUrl = "pbbrowser://passwords";
     public const string ExtensionsUrl = "pbbrowser://extensions";
 
     // pbrowser:// is the documented scheme. The short forms pbrowser:// and
@@ -200,9 +198,6 @@ public static class UrlHelper
             case "bookmarks":
                 page = new InternalPage(InternalPageKind.Hub, BookmarksUrl, "bookmarks");
                 return true;
-            case "passwords":
-                page = new InternalPage(InternalPageKind.Hub, PasswordsUrl, "passwords");
-                return true;
             case "extensions":
             case "addons":
                 page = new InternalPage(InternalPageKind.Hub, ExtensionsUrl, "extensions");
@@ -234,10 +229,6 @@ public static class UrlHelper
             case "": return "";
             case "profile":
             case "profiles": return "profiles";
-            case "autofill":
-            case "password":
-            case "passwords":
-            case "autofillandpasswords": return "autofill";
             case "privacy":
             case "security":
             case "privacyandsecurity": return "privacy";

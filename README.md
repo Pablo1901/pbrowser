@@ -10,7 +10,7 @@ The UI is written in C# with WinUI 3 (no XAML files). The reusable browser logic
 - **Omnibox:** URL and search input, suggestions from history and bookmarks with the site's favicon, search engine selection, a clickable security lock icon, and a bookmark toggle. Typing keeps focus in the address bar while suggestions are open.
 - **Built-in addresses:** `pbbrowser://newtab`, `pbbrowser://settings` (with an optional category, for example `/privacy` or `/onstartup`), `pbbrowser://flags`, `pbbrowser://history`, `pbbrowser://downloads`, `pbbrowser://bookmarks`, and `pbbrowser://extensions`. The short forms `pbrowser://flags` and `://settings` work too. Suggestions recognize these addresses, and the address bar shows the built-in address of the Settings tab, the Flags tab, and the open hub page.
 - **Navigation:** icon-only toolbar buttons (no background, only the icon), back, forward, reload/stop, home, full screen, zoom, print, find on page, and developer tools. Zoom is remembered for each site, so a site opens at the zoom you last used there.
-- **Toolbar and sidebar customization:** open **Customize toolbar and sidebar** from the main menu or **Settings → Appearance → Toolbar and sidebar buttons**. Each optional button (New tab, Home, Bookmarks, History, Downloads, Extensions, Settings) can be shown on the toolbar, in the sidebar, on both, or hidden. Pinned extensions add their own toolbar or sidebar buttons from the Extensions page. The sidebar can be shown or hidden, moved to the left or right side (the page keeps the remaining width), and holds pinned web apps (pin the current page or add a name and address; right-click a pinned app to remove it).
+- **Toolbar and sidebar customization:** open **Customize toolbar and sidebar** from the main menu or **Settings → Appearance → Toolbar and sidebar buttons**. Each optional button (New tab, Home, Bookmarks, History, Downloads, Extensions, Settings) can be shown on the toolbar, in the sidebar, on both, or hidden. The **Extensions** button on the toolbar or sidebar opens a menu that lists every installed extension, so you can open one from there; **Manage extensions** opens the Extensions page. Each extension on the Extensions page has a gear button that opens its settings page. The sidebar can be shown or hidden, moved to the left or right side (the page keeps the remaining width), and holds pinned web apps (pin the current page or add a name and address; right-click a pinned app to remove it).
 - **New tab page:** centered, responsive layout (quick links use 4 columns on a wide window and switch to 2 or 1 columns when the page is narrow; text wraps instead of being cut off), a persistent search box that keeps focus while typing, quick links, and recent history. Quick links and recent history show the site's real favicon (falling back to a letter tile). When weather is on, a small weather widget sits in the top-left corner of the page; the gear button stays in the top-right corner.
   - **Customize:** the gear button at the top right of the new tab page opens **Customize new tab page**. Turn **Quick links**, **Recent history**, **Weather**, and **News** on or off; a section that is off is removed from the page.
   - **Quick links:** choose **Quick links layout**: **1 row of 4** or **2 rows of 8**. Add up to 8 links with a name and address, add the current page, reorder them with the arrow buttons, or remove them. A custom list replaces the automatic links; leave the list empty to fill quick links from bookmarks, recent history, and suggested sites. A custom list is saved in `settings.json` along with the layout.
@@ -198,13 +198,14 @@ You can also install from a store page. On a Chrome Web Store or Microsoft Edge 
 
 A sample extension is included at `extensions/SampleExtension`. Load that folder to try it. It adds a floating **Reader Tint** button to web pages that toggles a warm reading overlay.
 
-### Pin an extension to the toolbar or sidebar
+### Open extensions and extension settings
 
-1. On the **Extensions** page, select the pin button on an extension.
-2. Tick **Pin to toolbar**, **Pin to sidebar**, or both. The extension button appears at once; a pinned extension is marked with the accent color on the Extensions page.
-3. Select the pinned button to open the extension's popup page in a new tab. Extensions without a popup open their options page instead. Extensions without either page open the Extensions page.
+1. Select the **Extensions** button on the toolbar or sidebar. A menu lists every installed extension.
+2. Select an extension in the menu to open its popup page in a new tab. Extensions without a popup open their options page instead. Extensions without either page open the Extensions page.
+3. Select **Manage extensions** at the bottom of the menu to open the Extensions page, or **Extensions** in the left rail.
+4. On the **Extensions** page, select the gear button on an extension to open its settings page.
 
-Right-click a pinned sidebar extension and choose **Unpin from sidebar** to remove it. The pin choices are saved in `settings.json` along with the other toolbar and sidebar settings. PBrowser remembers the folder of each installed extension in `extension-paths.json` so it can find the extension's own pages.
+PBrowser remembers the folder of each installed extension in `extension-paths.json` so it can find the extension's own pages.
 
 ### Limitations
 

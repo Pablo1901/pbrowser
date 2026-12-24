@@ -236,7 +236,7 @@ public class DownloadAndSettingsStoreTests : IDisposable
         Assert.True(store.Current.AutoUpdateChromium);
         Assert.Equal("Left", store.Current.SidebarPosition);
         Assert.True(store.Current.ShowSidebar);
-        Assert.Equal(new[] { "home", "passwords" }, store.Current.ToolbarItems);
+        Assert.Equal(new[] { "home" }, store.Current.ToolbarItems);
         Assert.Contains("bookmarks", store.Current.SidebarItems);
         Assert.Empty(store.Current.PinnedApps);
     }

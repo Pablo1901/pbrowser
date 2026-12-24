@@ -364,7 +364,7 @@ public sealed class NewTabView : UserControl
         if (isPrivate)
         {
             _greetingTitle.Text = "InPrivate browsing";
-            _greetingSubtitle.Text = "This window keeps its cookies and history separate. Saved passwords are not captured here.";
+            _greetingSubtitle.Text = "This window keeps its cookies and history separate.";
         }
         else
         {

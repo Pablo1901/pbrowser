@@ -166,7 +166,6 @@ public sealed class App : Application, IXamlMetadataProvider
         _windows.Remove(window);
         if (_windows.Count == 0)
         {
-            Services.Vault.Lock();
             Exit();
         }
     }

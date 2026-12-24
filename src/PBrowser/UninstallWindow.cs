@@ -142,7 +142,7 @@ public sealed class UninstallWindow : Window
 
         _removeDataCheck = new CheckBox
         {
-            Content = "Also remove my bookmarks, history, passwords, and settings",
+            Content = "Also remove my bookmarks, history, and settings",
             FontSize = 13,
             Foreground = Palette.TextPrimary,
             IsChecked = false,
@@ -238,7 +238,7 @@ public sealed class UninstallWindow : Window
         _body.Text = warnings.Count == 0
             ? removeData
                 ? "PBrowser, its shortcuts, its uninstall entry, and your PBrowser data were removed."
-                : "PBrowser, its shortcuts, and its uninstall entry were removed. Your bookmarks, history, passwords, and settings were kept."
+                : "PBrowser, its shortcuts, and its uninstall entry were removed. Your bookmarks, history, and settings were kept."
             : "PBrowser was removed, but some items need attention:\n• " + string.Join("\n• ", warnings);
 
         _detail.Visibility = Visibility.Collapsed;

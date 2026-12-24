@@ -161,30 +161,54 @@ public sealed partial class MainWindow
         _suggestions.AddRange(items);
         RenderSuggestionList();
 
+        _suggestionsCts?.Cancel();
+        _suggestionsCts?.Dispose();
+        _suggestionsCts = null;
+
         var query = (text ?? "").Trim();
-        if (query.Length < 2)
+        if (query.Length < 2 || LooksLikeUrlInput(query))
             return;
-        var fetched = await FetchSearchSuggestionsAsync(query);
-        if (fetched.Count == 0)
-            return;
-        if (!string.Equals((_addressBar.Text ?? "").Trim(), query, StringComparison.Ordinal))
-            return;
-        var seen = new HashSet<string>(_suggestions.Select(s => s.Title), StringComparer.OrdinalIgnoreCase);
-        foreach (var suggestion in fetched)
+
+        var cts = new CancellationTokenSource();
+        _suggestionsCts = cts;
+        try
         {
-            if (_suggestions.Count >= 12)
-                break;
-            if (seen.Add(suggestion))
-                _suggestions.Add(new SuggestionItem
-                {
-                    Title = suggestion,
-                    Subtitle = "Search suggestion",
-                    Glyph = "\uE721",
-                    Tag = "Search",
-                    Query = suggestion
-                });
+            // Wait for a short pause in typing before calling the search engine.
+            await Task.Delay(120, cts.Token);
+            var fetched = await FetchSearchSuggestionsAsync(query, cts.Token);
+            if (cts.IsCancellationRequested || fetched.Count == 0)
+                return;
+            if (!string.Equals((_addressBar.Text ?? "").Trim(), query, StringComparison.Ordinal))
+                return;
+            var seen = new HashSet<string>(_suggestions.Select(s => s.Title), StringComparer.OrdinalIgnoreCase);
+            foreach (var suggestion in fetched)
+            {
+                if (_suggestions.Count >= 12)
+                    break;
+                if (seen.Add(suggestion))
+                    _suggestions.Add(new SuggestionItem
+                    {
+                        Title = suggestion,
+                        Subtitle = "Search suggestion",
+                        Glyph = "\uE721",
+                        Tag = "Search",
+                        Query = suggestion
+                    });
+            }
+            if (!cts.IsCancellationRequested)
+                RenderSuggestionList();
         }
-        RenderSuggestionList();
+        catch (OperationCanceledException)
+        {
+            // A newer keystroke replaced this request.
+        }
+    }
+
+    private static bool LooksLikeUrlInput(string query)
+    {
+        if (query.Contains("://", StringComparison.Ordinal))
+            return true;
+        return !query.Any(char.IsWhiteSpace) && query.Contains('.');
     }
 
     private void RenderSuggestionList()
@@ -280,16 +304,16 @@ public sealed partial class MainWindow
 
     private static readonly System.Net.Http.HttpClient _searchSuggestionClient = new() { Timeout = TimeSpan.FromSeconds(3) };
 
-    private static async Task<List<string>> FetchSearchSuggestionsAsync(string query)
+    private static async Task<List<string>> FetchSearchSuggestionsAsync(string query, CancellationToken token)
     {
         var results = new List<string>();
         try
         {
             var url = "https://suggestqueries.google.com/complete/search?client=firefox&q=" + Uri.EscapeDataString(query);
-            using var response = await _searchSuggestionClient.GetAsync(url).ConfigureAwait(false);
+            using var response = await _searchSuggestionClient.GetAsync(url, token).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
                 return results;
-            var json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+            var json = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
             using var document = System.Text.Json.JsonDocument.Parse(json);
             if (document.RootElement.ValueKind != System.Text.Json.JsonValueKind.Array)
                 return results;

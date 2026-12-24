@@ -141,20 +141,20 @@ public sealed class ExtensionsPage : UserControl
     {
         try
         {
+            if (!extension.IsEnabled)
+            {
+                _context.Notify($"{extension.Name} is disabled. Enable it to open its settings.", NoticeKind.Informational);
+                return;
+            }
             var folder = ExtensionManifest.FindInstalledFolder(
                 _context.Services.Paths.ExtensionsFolder,
                 extension.Id,
-                null);
+                _context.Services.ExtensionFolders.GetFolder(extension.Id));
             var pages = folder is null ? ExtensionManifest.ExtensionPages.Empty : ExtensionManifest.ReadPages(folder);
             var page = !string.IsNullOrWhiteSpace(pages.OptionsPage)
                 ? pages.OptionsPage
                 : pages.PopupPage;
-            if (string.IsNullOrWhiteSpace(page))
-            {
-                _context.Notify($"{extension.Name} has no settings page.", NoticeKind.Informational);
-                return;
-            }
-            if (!ExtensionStoreLinks.IsValidExtensionId(extension.Id))
+            if (string.IsNullOrWhiteSpace(page) || !ExtensionStoreLinks.IsValidExtensionId(extension.Id))
             {
                 _context.Notify($"{extension.Name} has no settings page.", NoticeKind.Informational);
                 return;
@@ -224,7 +224,7 @@ public sealed class ExtensionsPage : UserControl
         grid.Children.Add(icon);
 
         var text = Fluent.Text(
-            "Extensions run through the Chromium-based WebView2 engine and are installed in the active profile. The WebView2 engine does not draw its own extension popups. Use the pin button on an extension to put a button on the toolbar or in the sidebar; a click opens the extension's popup or options page in a new tab. Extensions that need a Chrome or Edge sign-in may not work.",
+            "Extensions run through the Chromium-based WebView2 engine and are installed in the active profile. The WebView2 engine does not draw its own extension popups. Use the Extensions button on the toolbar or sidebar to open an extension's popup or options page in a new tab. Use the gear button on an extension to open its settings. Extensions that need a Chrome or Edge sign-in may not work.",
             12, null, Palette.TextSecondary, wrap: true);
         Grid.SetColumn(text, 1);
         grid.Children.Add(text);
@@ -285,47 +285,6 @@ public sealed class ExtensionsPage : UserControl
             Refresh();
         };
         controls.Children.Add(toggle);
-
-        // Pin the extension to the toolbar, the sidebar, or both. A pinned
-        // extension adds a button that opens its popup or options page.
-        var settings = _context.Services.Settings.Current;
-        var pinMenu = new MenuFlyout();
-        var pinToolbar = new ToggleMenuFlyoutItem
-        {
-            Text = "Pin to toolbar",
-            Icon = Fluent.Icon("\uE718", 14, Palette.TextPrimary),
-            IsChecked = settings.PinnedToolbarExtensions.Contains(extension.Id, StringComparer.OrdinalIgnoreCase)
-        };
-        var pinSidebar = new ToggleMenuFlyoutItem
-        {
-            Text = "Pin to sidebar",
-            Icon = Fluent.Icon("\uE718", 14, Palette.TextPrimary),
-            IsChecked = settings.PinnedSidebarExtensions.Contains(extension.Id, StringComparer.OrdinalIgnoreCase)
-        };
-        async Task ApplyPinAsync()
-        {
-            try
-            {
-                await _context.SetExtensionPinnedAsync(extension.Id, pinToolbar.IsChecked, pinSidebar.IsChecked);
-            }
-            catch (Exception ex)
-            {
-                _context.Notify("Could not update pinned extensions: " + ex.Message, NoticeKind.Error);
-            }
-            Refresh();
-        }
-        pinToolbar.Click += async (_, _) => await ApplyPinAsync();
-        pinSidebar.Click += async (_, _) => await ApplyPinAsync();
-        pinMenu.Items.Add(pinToolbar);
-        pinMenu.Items.Add(pinSidebar);
-        var pin = Fluent.IconButton("\uE718", "Pin extension to the toolbar or sidebar", (_, _) => { }, 14, 32, 32);
-        pin.Click += (_, _) => pinMenu.ShowAt(pin);
-        ToolTipService.SetToolTip(pin, (pinToolbar.IsChecked || pinSidebar.IsChecked)
-            ? "Pinned extension. Choose the toolbar or sidebar"
-            : "Pin extension to the toolbar or sidebar");
-        if ((pinToolbar.IsChecked || pinSidebar.IsChecked) && pin.Content is FontIcon pinIcon)
-            pinIcon.Foreground = Palette.AccentText;
-        controls.Children.Add(pin);
 
         var settingsButton = Fluent.IconButton("\uE713", "Extension settings", (_, _) => OpenExtensionSettings(extension), 14, 32, 32);
         controls.Children.Add(settingsButton);

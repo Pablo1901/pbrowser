@@ -17,7 +17,6 @@ public sealed partial class MainWindow
 
     private static string SettingsSectionKey(SettingsSection section) => section switch
     {
-        SettingsSection.Autofill => "autofill",
         SettingsSection.Import => "import",
         SettingsSection.Privacy => "privacy",
         SettingsSection.Performance => "performance",
@@ -32,7 +31,6 @@ public sealed partial class MainWindow
 
     private static SettingsSection SettingsSectionFromKey(string? key) => key switch
     {
-        "autofill" => SettingsSection.Autofill,
         "import" => SettingsSection.Import,
         "privacy" => SettingsSection.Privacy,
         "performance" => SettingsSection.Performance,
@@ -50,7 +48,6 @@ public sealed partial class MainWindow
         HubSection.Bookmarks => UrlHelper.BookmarksUrl,
         HubSection.History => UrlHelper.HistoryUrl,
         HubSection.Downloads => UrlHelper.DownloadsUrl,
-        HubSection.Passwords => UrlHelper.PasswordsUrl,
         _ => UrlHelper.ExtensionsUrl
     };
 
@@ -59,7 +56,6 @@ public sealed partial class MainWindow
         "bookmarks" => HubSection.Bookmarks,
         "history" => HubSection.History,
         "downloads" => HubSection.Downloads,
-        "passwords" => HubSection.Passwords,
         "extensions" => HubSection.Extensions,
         _ => null
     };
