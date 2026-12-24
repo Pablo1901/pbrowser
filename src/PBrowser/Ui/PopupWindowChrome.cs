@@ -39,13 +39,14 @@ public static class PopupWindowChrome
         root.Background = Palette.WindowFallback;
     }
 
-    /// <summary>Returns the transparent rounded frame that lets the backdrop show through.</summary>
+    /// <summary>
+    /// Returns a transparent content frame. The window border and rounded
+    /// corners come from Windows, so drawing another border here would show
+    /// two outlines at the corners.
+    /// </summary>
     public static Border CreateFrame(UIElement child) => new()
     {
         Background = Palette.NtpBackground,
-        BorderBrush = Palette.CardStroke,
-        BorderThickness = new Thickness(1),
-        CornerRadius = new CornerRadius(12),
         Child = child
     };
 

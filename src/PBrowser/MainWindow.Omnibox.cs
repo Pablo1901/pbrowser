@@ -129,6 +129,7 @@ public sealed partial class MainWindow
             ResetAutofillState();
             ShowSuggestionsForInput(_addressBar.Text);
         };
+        _addressBar.PreviewKeyDown += OnAddressBarPreviewKeyDown;
         _addressBar.KeyDown += OnAddressBarKeyDown;
     }
 
@@ -136,18 +137,40 @@ public sealed partial class MainWindow
     // Suggestions
     // ------------------------------------------------------------------
 
+    private void OnAddressBarPreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        // Handle Back before the text box deletes the selected preview suffix.
+        if (e.Key == VirtualKey.Back && TryDeleteTypedCharacterFromAutofill())
+            e.Handled = true;
+    }
+
+    private bool TryDeleteTypedCharacterFromAutofill()
+    {
+        if (_autofillTyped.Length == 0 || _autofillText.Length == 0)
+            return false;
+        if (!string.Equals(_addressBar.Text, _autofillText, StringComparison.Ordinal))
+            return false;
+        var suffixStart = _autofillTyped.Length;
+        var suffixLength = _autofillText.Length - suffixStart;
+        if (suffixLength <= 0)
+            return false;
+        var selectionStart = _addressBar.SelectionStart;
+        var selectionLength = _addressBar.SelectionLength;
+        var suffixSelected = selectionStart == suffixStart && selectionLength == suffixLength;
+        // If the text box dropped the selection and put the caret at the end,
+        // Backspace must still remove the last typed character, not the preview.
+        var caretAtEnd = selectionLength == 0 && selectionStart == _autofillText.Length;
+        if (!suffixSelected && !caretAtEnd)
+            return false;
+        var shorter = _autofillTyped[..^1];
+        ResetAutofillState();
+        SetAddressBarText(shorter, shorter.Length, 0);
+        ShowSuggestionsForInput(shorter);
+        return true;
+    }
+
     private void OnAddressBarKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (e.Key == VirtualKey.Back && HasAutofillSuffixSelected())
-        {
-            // Delete the last typed character, not the selected preview suffix.
-            e.Handled = true;
-            var shorter = _autofillTyped.Length > 0 ? _autofillTyped[..^1] : "";
-            ResetAutofillState();
-            SetAddressBarText(shorter, shorter.Length, 0);
-            ShowSuggestionsForInput(shorter);
-            return;
-        }
         if (e.Key == VirtualKey.Down)
         {
             if (_suggestions.Count > 0)
@@ -475,6 +498,7 @@ public sealed partial class MainWindow
                 {
                     _addressBar.SelectionStart = _autofillTyped.Length;
                     _addressBar.SelectionLength = _autofillText.Length - _autofillTyped.Length;
+                    QueueSelectionEnsure(_autofillText, _autofillTyped.Length, _autofillText.Length - _autofillTyped.Length);
                 }
                 else
                 {
@@ -714,12 +738,6 @@ public sealed partial class MainWindow
         _autofillSuggestionIndex = -1;
     }
 
-    private bool HasAutofillSuffixSelected() =>
-        _autofillText.Length > 0 &&
-        string.Equals(_addressBar.Text, _autofillText, StringComparison.Ordinal) &&
-        _addressBar.SelectionStart == _autofillTyped.Length &&
-        _addressBar.SelectionLength == _autofillText.Length - _autofillTyped.Length;
-
     /// <summary>
     /// Returns the full text of the first suggestion that extends the typed
     /// text. The address box shows it as a selected preview only.
@@ -805,6 +823,7 @@ public sealed partial class MainWindow
             index == _autofillSuggestionIndex)
         {
             SelectAutofillSuffix();
+            QueueSelectionEnsure(_autofillText, _autofillTyped.Length, _autofillText.Length - _autofillTyped.Length);
             return;
         }
 
@@ -812,6 +831,41 @@ public sealed partial class MainWindow
         _autofillText = completion;
         _autofillSuggestionIndex = index;
         SetAddressBarText(completion, typed.Length, completion.Length - typed.Length);
+        QueueSelectionEnsure(completion, typed.Length, completion.Length - typed.Length);
+    }
+
+    /// <summary>
+    /// Some text box updates reset the selection after the text is assigned.
+    /// Put the marked suffix back on the next dispatcher turns while the box
+    /// still contains the same preview text.
+    /// </summary>
+    private void QueueSelectionEnsure(string expectedText, int selectionStart, int selectionLength)
+    {
+        var queue = _addressBar.DispatcherQueue;
+        if (queue is null)
+            return;
+        void Ensure()
+        {
+            if (_addressBar.FocusState == FocusState.Unfocused)
+                return;
+            if (!string.Equals(_addressBar.Text, expectedText, StringComparison.Ordinal))
+                return;
+            if (_addressBar.SelectionStart == selectionStart && _addressBar.SelectionLength == selectionLength)
+                return;
+            _updatingAddressBar = true;
+            try
+            {
+                _addressBar.SelectionStart = selectionStart;
+                _addressBar.SelectionLength = selectionLength;
+            }
+            finally
+            {
+                _updatingAddressBar = false;
+            }
+        }
+        queue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.High, Ensure);
+        queue.TryEnqueue(Ensure);
+        queue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, Ensure);
     }
 
     private void SelectAutofillSuffix()
@@ -867,7 +921,19 @@ public sealed partial class MainWindow
     {
         ResetAutofillState();
         var text = suggestion.Url ?? suggestion.Query ?? suggestion.Title;
-        SetAddressBarText(text, text.Length, 0);
+        // Leave the suggested text marked so typing replaces it instead of
+        // appending to a complete URL.
+        var selectionStart = 0;
+        var selectionLength = text.Length;
+        if (_omniboxInput.Length > 0 &&
+            _omniboxInput.Length < text.Length &&
+            text.StartsWith(_omniboxInput, StringComparison.OrdinalIgnoreCase))
+        {
+            selectionStart = _omniboxInput.Length;
+            selectionLength = text.Length - selectionStart;
+        }
+        SetAddressBarText(text, selectionStart, selectionLength);
+        QueueSelectionEnsure(text, selectionStart, selectionLength);
     }
 
     private void AcceptSuggestion(SuggestionItem suggestion)

@@ -25,9 +25,19 @@ public sealed partial class MainWindow
     private Popup? _extensionsPopup;
     private FrameworkElement? _extensionsPlacement;
     private ExtensionPinTarget _extensionsTarget;
+    private static readonly TimeSpan PopupToggleWindow = TimeSpan.FromMilliseconds(500);
     private ExtensionPopupWindow? _extensionPopupWindow;
     private DownloadsPopupWindow? _downloadsPopupWindow;
     private HistoryPopupWindow? _historyPopupWindow;
+    private FrameworkElement? _extensionPopupAnchor;
+    private FrameworkElement? _extensionPopupToggleAnchor;
+    private DateTimeOffset _extensionPopupToggleAt;
+    private FrameworkElement? _downloadsPopupAnchor;
+    private FrameworkElement? _downloadsPopupToggleAnchor;
+    private DateTimeOffset _downloadsPopupToggleAt;
+    private FrameworkElement? _historyPopupAnchor;
+    private FrameworkElement? _historyPopupToggleAnchor;
+    private DateTimeOffset _historyPopupToggleAt;
 
     private enum ExtensionPinTarget
     {
@@ -832,6 +842,18 @@ public sealed partial class MainWindow
             return;
         }
 
+        if (_extensionPopupWindow is not null && ReferenceEquals(_extensionPopupAnchor, anchor))
+        {
+            CloseExtensionPopup();
+            _extensionPopupToggleAnchor = null;
+            return;
+        }
+        if (IsRecentPopupToggle(anchor, _extensionPopupToggleAnchor, _extensionPopupToggleAt))
+        {
+            _extensionPopupToggleAnchor = null;
+            return;
+        }
+        _extensionPopupToggleAnchor = null;
         CloseExtensionPopup();
         try
         {
@@ -840,10 +862,22 @@ public sealed partial class MainWindow
             var popup = new ExtensionPopupWindow(_services, extensionId, url, anchorRect, scale, _root.ActualTheme,
                 link => OpenNewTab(link, background: false));
             _extensionPopupWindow = popup;
+            _extensionPopupAnchor = anchor;
             popup.Closed += (_, _) =>
             {
                 if (ReferenceEquals(_extensionPopupWindow, popup))
+                {
                     _extensionPopupWindow = null;
+                    if (ReferenceEquals(_extensionPopupAnchor, anchor))
+                    {
+                        _extensionPopupAnchor = null;
+                        if (IsCursorOverScreenRect(anchorRect))
+                        {
+                            _extensionPopupToggleAnchor = anchor;
+                            _extensionPopupToggleAt = DateTimeOffset.UtcNow;
+                        }
+                    }
+                }
             };
             popup.Activate();
             _ = popup.InitializeAsync();
@@ -858,10 +892,30 @@ public sealed partial class MainWindow
     {
         var popup = _extensionPopupWindow;
         _extensionPopupWindow = null;
+        _extensionPopupAnchor = null;
         if (popup is not null)
         {
             try { popup.Close(); } catch { }
         }
+    }
+
+    private static bool IsCursorOverScreenRect(RectInt32 rect)
+    {
+        if (!GetCursorPos(out var cursor))
+            return false;
+        return cursor.X >= rect.X && cursor.X < rect.X + rect.Width &&
+               cursor.Y >= rect.Y && cursor.Y < rect.Y + rect.Height;
+    }
+
+    private static bool IsRecentPopupToggle(
+        FrameworkElement anchor,
+        FrameworkElement? toggleAnchor,
+        DateTimeOffset toggleAt)
+    {
+        if (!ReferenceEquals(anchor, toggleAnchor))
+            return false;
+        var elapsed = DateTimeOffset.UtcNow - toggleAt;
+        return elapsed >= TimeSpan.Zero && elapsed < PopupToggleWindow;
     }
 
     /// <summary>Opens the recent downloads window below the pinned button.</summary>
@@ -869,6 +923,18 @@ public sealed partial class MainWindow
     {
         if (_isClosing || _root.XamlRoot is null)
             return;
+        if (_downloadsPopupWindow is not null && ReferenceEquals(_downloadsPopupAnchor, anchor))
+        {
+            CloseDownloadsPopup();
+            _downloadsPopupToggleAnchor = null;
+            return;
+        }
+        if (IsRecentPopupToggle(anchor, _downloadsPopupToggleAnchor, _downloadsPopupToggleAt))
+        {
+            _downloadsPopupToggleAnchor = null;
+            return;
+        }
+        _downloadsPopupToggleAnchor = null;
         CloseDownloadsPopup();
         try
         {
@@ -882,10 +948,22 @@ public sealed partial class MainWindow
                 () => OpenHub(HubSection.Downloads),
                 (message, kind) => ShowNotice(message, kind));
             _downloadsPopupWindow = popup;
+            _downloadsPopupAnchor = anchor;
             popup.Closed += (_, _) =>
             {
                 if (ReferenceEquals(_downloadsPopupWindow, popup))
+                {
                     _downloadsPopupWindow = null;
+                    if (ReferenceEquals(_downloadsPopupAnchor, anchor))
+                    {
+                        _downloadsPopupAnchor = null;
+                        if (IsCursorOverScreenRect(anchorRect))
+                        {
+                            _downloadsPopupToggleAnchor = anchor;
+                            _downloadsPopupToggleAt = DateTimeOffset.UtcNow;
+                        }
+                    }
+                }
             };
             popup.Activate();
         }
@@ -899,6 +977,7 @@ public sealed partial class MainWindow
     {
         var popup = _downloadsPopupWindow;
         _downloadsPopupWindow = null;
+        _downloadsPopupAnchor = null;
         if (popup is not null)
         {
             try { popup.Close(); } catch { }
@@ -910,6 +989,18 @@ public sealed partial class MainWindow
     {
         if (_isClosing || _root.XamlRoot is null)
             return;
+        if (_historyPopupWindow is not null && ReferenceEquals(_historyPopupAnchor, anchor))
+        {
+            CloseHistoryPopup();
+            _historyPopupToggleAnchor = null;
+            return;
+        }
+        if (IsRecentPopupToggle(anchor, _historyPopupToggleAnchor, _historyPopupToggleAt))
+        {
+            _historyPopupToggleAnchor = null;
+            return;
+        }
+        _historyPopupToggleAnchor = null;
         CloseHistoryPopup();
         try
         {
@@ -923,10 +1014,22 @@ public sealed partial class MainWindow
                 () => OpenHub(HubSection.History),
                 url => NavigateInActiveTab(url));
             _historyPopupWindow = popup;
+            _historyPopupAnchor = anchor;
             popup.Closed += (_, _) =>
             {
                 if (ReferenceEquals(_historyPopupWindow, popup))
+                {
                     _historyPopupWindow = null;
+                    if (ReferenceEquals(_historyPopupAnchor, anchor))
+                    {
+                        _historyPopupAnchor = null;
+                        if (IsCursorOverScreenRect(anchorRect))
+                        {
+                            _historyPopupToggleAnchor = anchor;
+                            _historyPopupToggleAt = DateTimeOffset.UtcNow;
+                        }
+                    }
+                }
             };
             popup.Activate();
         }
@@ -940,6 +1043,7 @@ public sealed partial class MainWindow
     {
         var popup = _historyPopupWindow;
         _historyPopupWindow = null;
+        _historyPopupAnchor = null;
         if (popup is not null)
         {
             try { popup.Close(); } catch { }
