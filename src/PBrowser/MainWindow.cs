@@ -922,6 +922,8 @@ public sealed partial class MainWindow : Window
         }
 
         RefreshBookmarksBar();
+        if (_openHub is not null)
+            _hubView.RefreshCurrent();
         UpdateBackdropAwareness();
         ApplyPageFrame();
         UpdateProfileButton();
@@ -1173,6 +1175,9 @@ public sealed partial class MainWindow : Window
         _reloadGlyph = Fluent.Icon("\uE72C", 16, Palette.TextPrimary);
         _reloadButton = Fluent.ToolbarButton(_reloadGlyph, "Reload (Ctrl+R)", (_, _) => ReloadOrStop());
 
+        AddMiddleClick(_backButton, () => _ = OpenHistoryStepInNewTabAsync(-1));
+        AddMiddleClick(_forwardButton, () => _ = OpenHistoryStepInNewTabAsync(1));
+        AddMiddleClick(_reloadButton, OpenReloadInNewTab);
         AddToolbarChild(bar, _backButton, 0);
         AddToolbarChild(bar, _forwardButton, 1);
         AddToolbarChild(bar, _reloadButton, 2);

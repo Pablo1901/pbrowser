@@ -8,8 +8,9 @@ using WinRT;
 namespace PBrowser;
 
 // Auto-hides the mouse cursor during fullscreen web content, such as a
-// fullscreen video, and shows it again on mouse movement, a mouse button, or
-// when the window is no longer fullscreen or active.
+// fullscreen video, and while the pointer rests on a video in normal view. It
+// shows the cursor again on mouse movement, a mouse button, or when the window
+// is no longer fullscreen, active, or over the video.
 //
 // WinUI 3's WebView2 control maps page cursors to InputSystemCursor shapes.
 // It has no shape for "hidden", so a page's CSS cursor: none leaves the arrow
@@ -52,12 +53,17 @@ public sealed partial class MainWindow
     private bool _fullScreenCursorHadPoint;
     private bool _fullScreenCursorWasMouseDown;
     private long _fullScreenCursorLastActivity;
+    private bool _videoHoverActive;
 
-    /// <summary>Starts or stops cursor hiding to match the fullscreen state.</summary>
+    /// <summary>
+    /// Starts or stops cursor hiding to match fullscreen content or a video
+    /// under the pointer in normal view.
+    /// </summary>
     private void UpdateFullScreenCursorWatcher()
     {
         var webView = _activeTab?.WebView as PBrowserWebView;
-        if (!_isFullScreen || !_webFullScreen || webView is null)
+        var fullScreenContent = _isFullScreen && _webFullScreen;
+        if ((!fullScreenContent && !_videoHoverActive) || webView is null)
         {
             StopFullScreenCursorWatcher();
             return;
@@ -96,6 +102,29 @@ public sealed partial class MainWindow
         _fullScreenCursorWebView = null;
     }
 
+    /// <summary>
+    /// Called when the page reports that the pointer is, or is not, over a
+    /// video element. In normal view this starts the idle timer that hides the
+    /// cursor over the video, and stops it when the pointer leaves the video.
+    /// </summary>
+    private void SetVideoHover(BrowserTab tab, bool hover)
+    {
+        if (!ReferenceEquals(tab, _activeTab))
+            return;
+        if (_videoHoverActive == hover)
+            return;
+        _videoHoverActive = hover;
+        UpdateFullScreenCursorWatcher();
+    }
+
+    private void ClearVideoHover()
+    {
+        if (!_videoHoverActive)
+            return;
+        _videoHoverActive = false;
+        UpdateFullScreenCursorWatcher();
+    }
+
     private void DisposeFullScreenCursor()
     {
         StopFullScreenCursorWatcher();
@@ -116,7 +145,8 @@ public sealed partial class MainWindow
     private void OnFullScreenCursorTick()
     {
         var webView = _activeTab?.WebView as PBrowserWebView;
-        if (!_isFullScreen || !_webFullScreen || webView is null)
+        var fullScreenContent = _isFullScreen && _webFullScreen;
+        if ((!fullScreenContent && !_videoHoverActive) || webView is null)
         {
             StopFullScreenCursorWatcher();
             return;

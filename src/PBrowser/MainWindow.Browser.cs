@@ -156,6 +156,7 @@ public sealed partial class MainWindow
         await core.AddScriptToExecuteOnDocumentCreatedAsync(BrowserScripts.ShortcutScript);
         await core.AddScriptToExecuteOnDocumentCreatedAsync(BrowserScripts.StoreInstallScript);
         await core.AddScriptToExecuteOnDocumentCreatedAsync(BrowserScripts.MediaSessionScript);
+        await core.AddScriptToExecuteOnDocumentCreatedAsync(BrowserScripts.VideoHoverScript);
     }
 
     /// <summary>Calls one WebView2 flag setter without breaking the other flags on older runtimes.</summary>
@@ -349,6 +350,7 @@ public sealed partial class MainWindow
 
         if (ReferenceEquals(tab, _activeTab))
         {
+            ClearVideoHover();
             UpdateAddressBarFromTab();
             UpdateNavigationButtons();
             UpdateStatusBar();
@@ -423,6 +425,7 @@ public sealed partial class MainWindow
             // Each site keeps its own zoom level, like other browsers.
             tab.ZoomFactor = GetSiteZoom(tab.Url);
             _ = ApplyZoomAsync(tab, core);
+            EnsureBestFaviconResolution(tab, core);
             ScheduleSessionSave();
         }
         else if (tab.Kind == BrowserTabKind.Web)
@@ -513,21 +516,86 @@ public sealed partial class MainWindow
             return;
 
         tab.FaviconUri = uri;
-        _ = LoadFaviconAsync(tab, core, uri);
+        var version = ++tab.FaviconVersion;
+        _ = LoadFaviconAsync(tab, core, uri, version);
     }
 
-    private async Task LoadFaviconAsync(BrowserTab tab, CoreWebView2 core, string uri)
+    private void EnsureBestFaviconResolution(BrowserTab tab, CoreWebView2 core)
+    {
+        if (tab.Kind != BrowserTabKind.Web || !_tabs.Contains(tab) || _isClosing || tab.FaviconResolutionStarted)
+            return;
+        var pageUrl = UrlHelper.IsHttpUrl(tab.Url) ? tab.Url : core.Source;
+        if (!UrlHelper.IsHttpUrl(pageUrl))
+            return;
+        tab.FaviconResolutionStarted = true;
+        _ = ResolveBestFaviconAsync(tab, core, pageUrl);
+    }
+
+    private async Task ResolveBestFaviconAsync(BrowserTab tab, CoreWebView2 core, string pageUrl)
+    {
+        try
+        {
+            var siteKey = FaviconStore.GetSiteKey(pageUrl);
+            if (siteKey is null)
+                return;
+            if (!string.Equals(CurrentSiteKey(tab, core), siteKey, StringComparison.OrdinalIgnoreCase))
+                return;
+            string? raw = null;
+            try { raw = await core.ExecuteScriptAsync(BrowserScripts.FaviconCandidatesScript); } catch { }
+            if (!string.Equals(CurrentSiteKey(tab, core), siteKey, StringComparison.OrdinalIgnoreCase))
+                return;
+            var candidates = ParseFaviconCandidates(raw);
+            var bestPath = await _services.Favicons.FetchBestIconAsync(pageUrl, candidates);
+            if (bestPath is null || _isClosing || !_tabs.Contains(tab) || tab.Kind != BrowserTabKind.Web)
+                return;
+            if (!string.Equals(FaviconStore.GetSiteKey(tab.Url), siteKey, StringComparison.OrdinalIgnoreCase))
+                return;
+            ApplyTabFavicon(tab, bestPath);
+        }
+        catch
+        {
+            // Keep whatever favicon the tab already shows.
+        }
+    }
+
+    private static string? CurrentSiteKey(BrowserTab tab, CoreWebView2 core) =>
+        FaviconStore.GetSiteKey(core.Source) ?? FaviconStore.GetSiteKey(tab.Url);
+
+    private static List<string> ParseFaviconCandidates(string? raw)
+    {
+        var result = new List<string>();
+        if (string.IsNullOrWhiteSpace(raw))
+            return result;
+        try
+        {
+            using var document = JsonDocument.Parse(raw);
+            if (document.RootElement.ValueKind != JsonValueKind.Array)
+                return result;
+            foreach (var item in document.RootElement.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.String)
+                    continue;
+                var url = item.GetString();
+                if (!string.IsNullOrWhiteSpace(url))
+                    result.Add(url);
+            }
+        }
+        catch { }
+        return result;
+    }
+
+    private async Task LoadFaviconAsync(BrowserTab tab, CoreWebView2 core, string uri, int version)
     {
         try
         {
             var stream = await core.GetFaviconAsync(CoreWebView2FaviconImageFormat.Png);
             if (stream is null || _isClosing || !_tabs.Contains(tab) || tab.FaviconImage is null)
                 return;
-            if (!string.Equals(tab.FaviconUri, uri, StringComparison.Ordinal))
+            if (tab.FaviconVersion != version || !string.Equals(tab.FaviconUri, uri, StringComparison.Ordinal))
                 return;
 
             // Keep a copy of the page's own icon for bookmarks, the new tab page,
-            // and address suggestions.
+            // and address suggestions. The store keeps the best quality icon.
             stream.Seek(0);
             byte[]? iconBytes = null;
             try
@@ -546,27 +614,63 @@ public sealed partial class MainWindow
                 iconBytes = null;
             }
 
-            stream.Seek(0);
-            var bitmap = new BitmapImage();
-            await bitmap.SetSourceAsync(stream);
-            if (_isClosing || !_tabs.Contains(tab) || !string.Equals(tab.FaviconUri, uri, StringComparison.Ordinal))
-                return;
-
-            tab.FaviconImage.Source = bitmap;
-            UpdateTabVisual(tab);
+            var siteUrl = UrlHelper.IsHttpUrl(core.Source) ? core.Source : tab.Url;
+            string? savedPath = null;
             if (iconBytes is not null)
             {
-                var siteUrl = UrlHelper.IsHttpUrl(core.Source) ? core.Source : tab.Url;
-                _ = Task.Run(() =>
+                try
                 {
-                    try { _services.Favicons.SaveIcon(siteUrl, iconBytes); } catch { }
-                });
+                    savedPath = await Task.Run(() => _services.Favicons.SaveIcon(siteUrl, iconBytes));
+                }
+                catch { }
             }
+
+            if (_isClosing || !_tabs.Contains(tab) || tab.FaviconImage is null ||
+                tab.FaviconVersion != version || !string.Equals(tab.FaviconUri, uri, StringComparison.Ordinal))
+                return;
+
+            // Show the best cached icon so tabs match the bookmark bar quality.
+            var bestPath = savedPath ?? _services.Favicons.FindCachedFile(siteUrl);
+            if (bestPath is not null)
+            {
+                ApplyTabFavicon(tab, bestPath);
+            }
+            else
+            {
+                stream.Seek(0);
+                var bitmap = new BitmapImage();
+                await bitmap.SetSourceAsync(stream);
+                if (_isClosing || !_tabs.Contains(tab) || tab.FaviconImage is null ||
+                    tab.FaviconVersion != version || !string.Equals(tab.FaviconUri, uri, StringComparison.Ordinal))
+                    return;
+                tab.FaviconImage.Source = bitmap;
+                UpdateTabVisual(tab);
+            }
+
+            EnsureBestFaviconResolution(tab, core);
         }
         catch
         {
             // Keep the default tab glyph when a favicon cannot be loaded or decoded.
         }
+    }
+
+    private void ApplyTabFavicon(BrowserTab tab, string path)
+    {
+        if (tab.FaviconImage is null)
+            return;
+        try
+        {
+            var bitmap = new BitmapImage
+            {
+                DecodePixelWidth = 64,
+                CreateOptions = BitmapCreateOptions.IgnoreImageCache
+            };
+            bitmap.UriSource = new Uri(Path.GetFullPath(path));
+            tab.FaviconImage.Source = bitmap;
+            UpdateTabVisual(tab);
+        }
+        catch { }
     }
 
     // The WinUI WebView2 control does not expose the controller ZoomFactor, so
@@ -673,6 +777,12 @@ public sealed partial class MainWindow
             {
                 if (root.TryGetProperty("payload", out var mediaPayload))
                     HandleMediaState(tab, mediaPayload);
+            }
+            else if (type == "video-hover")
+            {
+                var hover = root.TryGetProperty("hover", out var hoverElement) &&
+                    hoverElement.ValueKind == JsonValueKind.True;
+                SetVideoHover(tab, hover);
             }
         }
         catch (JsonException)
@@ -1133,6 +1243,24 @@ public sealed partial class MainWindow
         WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
         var folder = await picker.PickSingleFolderAsync();
         return folder?.Path;
+    }
+
+    private async Task<string?> PickProfilePictureAsync()
+    {
+        var picker = new FileOpenPicker
+        {
+            SuggestedStartLocation = PickerLocationId.PicturesLibrary
+        };
+        picker.FileTypeFilter.Add(".jpg");
+        picker.FileTypeFilter.Add(".jpeg");
+        picker.FileTypeFilter.Add(".png");
+        picker.FileTypeFilter.Add(".bmp");
+        picker.FileTypeFilter.Add(".gif");
+        picker.FileTypeFilter.Add(".webp");
+        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
+        var file = await picker.PickSingleFileAsync();
+        return file?.Path;
     }
 
     private async Task InstallExtensionAsync(string folder)

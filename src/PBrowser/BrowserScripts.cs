@@ -229,6 +229,90 @@ public static class BrowserScripts
     }
 
     /// <summary>
+    /// Reports when the pointer is over a video element, including videos inside
+    /// shadow roots and frames. The host uses this to auto-hide the cursor over
+    /// videos in normal view, like it does for fullscreen video.
+    /// </summary>
+    public const string VideoHoverScript = """
+        (() => {
+          if (!window.chrome || !window.chrome.webview) return;
+
+          let hover = false;
+          let hasPoint = false;
+          let lastX = 0;
+          let lastY = 0;
+          let frame = 0;
+          let poll = 0;
+
+          const hasVideoAt = (x, y) => {
+            let found = false;
+            const visit = (root) => {
+              if (found || !root) return;
+              let elements = [];
+              try { elements = root.elementsFromPoint ? root.elementsFromPoint(x, y) : []; } catch (e) { return; }
+              for (const el of elements || []) {
+                if (!el) continue;
+                if (el.tagName === 'VIDEO') {
+                  const rect = el.getBoundingClientRect();
+                  if (rect.width > 0 && rect.height > 0) { found = true; return; }
+                }
+                if (el.shadowRoot) visit(el.shadowRoot);
+                if (found) return;
+              }
+            };
+            visit(document);
+            return found;
+          };
+
+          const publish = () => {
+            if (!window.chrome || !window.chrome.webview) return;
+            try {
+              window.chrome.webview.postMessage({ source: 'pbbrowser', type: 'video-hover', hover: hover });
+            } catch (e) {}
+            if (hover && !poll) {
+              poll = setInterval(check, 500);
+            } else if (!hover && poll) {
+              clearInterval(poll);
+              poll = 0;
+            }
+          };
+
+          const check = () => {
+            frame = 0;
+            if (!hasPoint) return;
+            const next = hasVideoAt(lastX, lastY);
+            if (next !== hover) {
+              hover = next;
+              publish();
+            }
+          };
+
+          const schedule = (event) => {
+            if (!event) return;
+            lastX = event.clientX;
+            lastY = event.clientY;
+            hasPoint = true;
+            if (!frame) frame = requestAnimationFrame(check);
+          };
+
+          const leave = () => {
+            hasPoint = false;
+            if (frame) { cancelAnimationFrame(frame); frame = 0; }
+            if (hover) { hover = false; publish(); }
+          };
+
+          document.addEventListener('pointermove', schedule, true);
+          document.addEventListener('mousemove', schedule, true);
+          document.addEventListener('pointerover', schedule, true);
+          document.addEventListener('mouseleave', leave, true);
+          document.addEventListener('mouseout', (event) => { if (!event.relatedTarget) leave(); }, true);
+          window.addEventListener('blur', leave);
+          window.addEventListener('scroll', () => { if (hasPoint && !frame) frame = requestAnimationFrame(check); }, true);
+          window.addEventListener('resize', () => { if (hasPoint && !frame) frame = requestAnimationFrame(check); });
+        })();
+        """;
+
+    /// <summary>
     /// Watches media on the page (video and audio elements plus the Media Session
     /// metadata) and sends its state to the host for the toolbar media control and
     /// the Windows media overlay. Page media-session action handlers are captured
@@ -415,6 +499,85 @@ public static class BrowserScripts
               reader.readAsDataURL(blob);
             });
           } catch (e) { return ''; }
+        })()
+        """;
+
+    /// <summary>
+    /// Returns the page's declared icon URLs (including web app manifest icons,
+    /// largest sizes first when the page declares sizes). The host downloads
+    /// them and keeps the icon with the largest pixel size.
+    /// </summary>
+    public const string FaviconCandidatesScript = """
+        (async () => {
+          try {
+            const candidates = [];
+            const add = (value) => {
+              if (!value || candidates.length >= 12) return;
+              try {
+                const url = new URL(value, document.baseURI).href;
+                if (!/^https?:/i.test(url)) return;
+                if (!candidates.some((item) => item.url.toLowerCase() === url.toLowerCase())) {
+                  candidates.push({ url, size: 0 });
+                }
+              } catch (e) {}
+            };
+            const sizeOf = (text) => {
+              let best = 0;
+              for (const part of (text || '').toLowerCase().split(/\s+/)) {
+                const match = /^(\d+)x(\d+)$/.exec(part);
+                if (match) best = Math.max(best, Math.min(parseInt(match[1], 10), parseInt(match[2], 10)));
+              }
+              return best;
+            };
+            for (const link of document.querySelectorAll('link[rel]')) {
+              const rel = (link.getAttribute('rel') || '').toLowerCase().split(/\s+/);
+              if (!rel.some((token) => token === 'icon' || token === 'apple-touch-icon' || token === 'apple-touch-icon-precomposed'))
+                continue;
+              const href = (link.getAttribute('href') || '').trim();
+              if (!href || href.toLowerCase().startsWith('data:')) continue;
+              add(link.href || href);
+              const url = candidates.length > 0 ? candidates[candidates.length - 1].url : '';
+              const declared = sizeOf(link.getAttribute('sizes'));
+              if (url && declared > 0) {
+                for (const item of candidates) {
+                  if (item.url.toLowerCase() === url.toLowerCase()) item.size = Math.max(item.size, declared);
+                }
+              } else if (url && rel.includes('apple-touch-icon')) {
+                for (const item of candidates) {
+                  if (item.url.toLowerCase() === url.toLowerCase()) item.size = Math.max(item.size, 180);
+                }
+              }
+            }
+            try {
+              const manifestLink = document.querySelector('link[rel~="manifest"]');
+              if (manifestLink && manifestLink.href) {
+                const response = await Promise.race([
+                  fetch(manifestLink.href, { credentials: 'include' }),
+                  new Promise((resolve) => setTimeout(() => resolve(null), 800))
+                ]);
+                if (response && response.ok) {
+                  const manifest = await response.json();
+                  for (const icon of (manifest && manifest.icons) || []) {
+                    if (!icon || !icon.src) continue;
+                    const url = new URL(icon.src, manifestLink.href).href;
+                    add(url);
+                    const declared = sizeOf(icon.sizes);
+                    if (declared > 0) {
+                      for (const item of candidates) {
+                        if (item.url.toLowerCase() === url.toLowerCase()) item.size = Math.max(item.size, declared);
+                      }
+                    }
+                  }
+                }
+              }
+            } catch (e) {}
+            add(new URL('/favicon.ico', location.origin).href);
+            add(new URL('/apple-touch-icon.png', location.origin).href);
+            candidates.sort((a, b) => b.size - a.size);
+            return candidates.map((item) => item.url);
+          } catch (e) {
+            return [];
+          }
         })()
         """;
 

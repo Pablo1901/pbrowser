@@ -49,6 +49,7 @@ public sealed class ExtensionPopupWindow : Window
         string url,
         RectInt32 anchorScreen,
         double scale,
+        ElementTheme theme,
         Action<string> openInNewTab)
     {
         _services = services;
@@ -59,7 +60,7 @@ public sealed class ExtensionPopupWindow : Window
         _scale = scale > 0 ? scale : 1.0;
 
         Title = "Extension";
-        _root.Background = Palette.SolidBackground;
+        _root.RequestedTheme = theme;
         _webView.DefaultBackgroundColor = Colors.Transparent;
 
         _status = Fluent.Text("Loading extension…", 13, null, Palette.TextSecondary, wrap: true);
@@ -72,30 +73,9 @@ public sealed class ExtensionPopupWindow : Window
         _root.Children.Add(_webView);
         _root.Children.Add(_status);
 
-        Content = new Border
-        {
-            Background = Palette.SolidBackground,
-            BorderBrush = Palette.CardStroke,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(0),
-            Child = _root
-        };
-
-        try { AppWindow.IsShownInSwitchers = false; } catch { }
-        try
-        {
-            if (AppWindow.Presenter is OverlappedPresenter presenter)
-            {
-                presenter.IsResizable = false;
-                presenter.IsMaximizable = false;
-                presenter.IsMinimizable = false;
-                presenter.SetBorderAndTitleBar(true, false);
-            }
-        }
-        catch
-        {
-            // Keep the default presenter when it cannot be changed.
-        }
+        Content = PopupWindowChrome.CreateFrame(_root);
+        PopupWindowChrome.ApplyMaterial(this, _root, services.Settings.Current.UseMica);
+        PopupWindowChrome.ConfigureSmallWindow(this);
 
         _widthPx = (int)Math.Round(DefaultWidthDip * _scale);
         _heightPx = (int)Math.Round(DefaultHeightDip * _scale);
@@ -251,29 +231,6 @@ public sealed class ExtensionPopupWindow : Window
         _webView.Visibility = Visibility.Collapsed;
     }
 
-    private void MoveToAnchor(int width, int height)
-    {
-        try
-        {
-            var center = new PointInt32(
-                _anchor.X + Math.Max(1, _anchor.Width) / 2,
-                _anchor.Y + Math.Max(1, _anchor.Height) / 2);
-            var display = DisplayArea.GetFromPoint(center, DisplayAreaFallback.Primary);
-            var work = display.WorkArea;
-            var gap = (int)Math.Round(6 * _scale);
-            var margin = (int)Math.Round(8 * _scale);
-
-            var x = _anchor.X + _anchor.Width / 2 - width / 2;
-            var y = _anchor.Y + _anchor.Height + gap;
-            x = Math.Clamp(x, work.X + margin, Math.Max(work.X + margin, work.X + work.Width - width - margin));
-            if (y + height > work.Y + work.Height - margin)
-                y = Math.Max(work.Y + margin, _anchor.Y - height - gap);
-            y = Math.Clamp(y, work.Y + margin, Math.Max(work.Y + margin, work.Y + work.Height - height - margin));
-            AppWindow.MoveAndResize(new RectInt32(x, y, Math.Max(1, width), Math.Max(1, height)));
-        }
-        catch
-        {
-            // Keep the default window placement.
-        }
-    }
+    private void MoveToAnchor(int width, int height) =>
+        PopupWindowChrome.MoveToAnchor(this, _anchor, _scale, width, height);
 }

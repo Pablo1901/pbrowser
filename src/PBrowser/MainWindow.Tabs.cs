@@ -171,7 +171,7 @@ public sealed partial class MainWindow
             Tag = tab
         };
 
-        var grid = new Grid { ColumnSpacing = 8 };
+        var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -182,7 +182,7 @@ public sealed partial class MainWindow
         {
             Width = 16,
             Height = 16,
-            Margin = new Thickness(9, 0, 0, 0),
+            Margin = new Thickness(9, 0, 6, 0),
             VerticalAlignment = VerticalAlignment.Center
         };
         var icon = Fluent.Icon("\uE7C3", 13, Palette.TextSecondary);
@@ -198,10 +198,7 @@ public sealed partial class MainWindow
         Grid.SetColumn(iconHost, 0);
         grid.Children.Add(iconHost);
 
-        var title = Fluent.Text("New tab", 12, null, Palette.TextSecondary, ellipsis: true);
-        Grid.SetColumn(title, 1);
-        grid.Children.Add(title);
-
+        // Mute sits on the left side of the tab, between the site icon and title.
         var mute = Fluent.IconButton("\uE767", "Mute tab", (_, _) =>
         {
             if (tab.WebView?.CoreWebView2 is { } cwv)
@@ -211,11 +208,16 @@ public sealed partial class MainWindow
         mute.Margin = new Thickness(0, 0, 2, 0);
         mute.Visibility = Visibility.Collapsed;
         mute.Tapped += (_, e) => e.Handled = true;
-        Grid.SetColumn(mute, 2);
+        Grid.SetColumn(mute, 1);
         grid.Children.Add(mute);
 
+        // The title reaches the close button's empty padding, so more text fits.
+        var title = Fluent.Text("New tab", 12, null, Palette.TextSecondary, ellipsis: true);
+        Grid.SetColumn(title, 2);
+        grid.Children.Add(title);
+
         var close = Fluent.IconButton("\uE711", "Close tab", (_, _) => CloseTab(tab), 12, 24, 24, 6, null, Palette.TextSecondary);
-        close.Margin = new Thickness(0, 0, 6, 0);
+        close.Margin = new Thickness(0, 0, 4, 0);
         close.Tapped += (_, e) => e.Handled = true;
         Grid.SetColumn(close, 3);
         grid.Children.Add(close);
@@ -313,6 +315,8 @@ public sealed partial class MainWindow
 
     private static void ClearFavicon(BrowserTab tab)
     {
+        tab.FaviconVersion++;
+        tab.FaviconResolutionStarted = false;
         tab.FaviconUri = null;
         if (tab.FaviconImage is not null)
         {
@@ -379,9 +383,11 @@ public sealed partial class MainWindow
             {
                 // Small icon-only tabs center the icon; wider compact tabs keep
                 // it at the left so the close button has its own space.
-                var iconMargin = compact && !compactClose
-                    ? new Thickness(Math.Max(0, Math.Round((tabWidth - 16) / 2)), 0, 0, 0)
-                    : new Thickness(9, 0, 0, 0);
+                var iconMargin = compact
+                    ? compactClose
+                        ? new Thickness(9, 0, 0, 0)
+                        : new Thickness(Math.Max(0, Math.Round((tabWidth - 16) / 2)), 0, 0, 0)
+                    : new Thickness(9, 0, 6, 0);
                 if (!tab.IconHost.Margin.Equals(iconMargin))
                     tab.IconHost.Margin = iconMargin;
                 // Very small tabs stay empty so icons never draw over neighbors.
@@ -399,7 +405,7 @@ public sealed partial class MainWindow
 
             if (tab.CloseButton is not null)
             {
-                var closeMargin = new Thickness(0, 0, 6, 0);
+                var closeMargin = new Thickness(0, 0, 4, 0);
                 if (!tab.CloseButton.Margin.Equals(closeMargin))
                     tab.CloseButton.Margin = closeMargin;
                 if (compact)
@@ -462,6 +468,7 @@ public sealed partial class MainWindow
         UpdateChromeVisibility();
 
         _activeTab = tab;
+        _videoHoverActive = false;
         _webFullScreen = tab.WebView?.CoreWebView2?.ContainsFullScreenElement ?? false;
         ApplyFullScreenState();
         UpdateTabStripAppearance();
@@ -508,6 +515,7 @@ public sealed partial class MainWindow
     {
         if (_openHub is not null)
         {
+            ClearVideoHover();
             HideWebViews(null);
             if (_newTabView.Visibility != Visibility.Collapsed)
                 _newTabView.Visibility = Visibility.Collapsed;
@@ -523,6 +531,7 @@ public sealed partial class MainWindow
         var active = _activeTab;
         if (active is null)
         {
+            ClearVideoHover();
             HideWebViews(null);
             if (_newTabView.Visibility != Visibility.Collapsed)
                 _newTabView.Visibility = Visibility.Collapsed;
@@ -533,6 +542,7 @@ public sealed partial class MainWindow
 
         if (active.Kind == BrowserTabKind.NewTab)
         {
+            ClearVideoHover();
             HideWebViews(null);
             HideSettingsView();
             _newTabView.Refresh(active.IsPrivate);
@@ -541,6 +551,7 @@ public sealed partial class MainWindow
         }
         else if (active.Kind == BrowserTabKind.Settings)
         {
+            ClearVideoHover();
             HideWebViews(null);
             if (_newTabView.Visibility != Visibility.Collapsed)
                 _newTabView.Visibility = Visibility.Collapsed;

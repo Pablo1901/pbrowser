@@ -316,7 +316,8 @@ public sealed class SettingsStore
             {
                 Id = id,
                 Name = name,
-                ColorIndex = Math.Clamp(profile.ColorIndex, 0, BrowserProfile.ColorCount - 1)
+                ColorIndex = Math.Clamp(profile.ColorIndex, 0, BrowserProfile.ColorCount - 1),
+                PicturePath = SanitizeProfilePicture(profile.PicturePath)
             });
         }
 
@@ -334,6 +335,12 @@ public sealed class SettingsStore
                 return "";
         }
         return text;
+    }
+
+    private static string SanitizeProfilePicture(string? path)
+    {
+        var text = (path ?? "").Trim();
+        return text.Length > 1024 ? "" : text;
     }
 
     private static List<string> SanitizeItems(List<string>? items, string[] allowed)

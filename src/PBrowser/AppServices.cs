@@ -18,10 +18,8 @@ public sealed class AppServices
         Paths = new AppPaths(root);
         Paths.EnsureCreated();
 
-        History = new HistoryStore(Paths.HistoryFile);
-        Bookmarks = new BookmarkStore(Paths.BookmarksFile);
-        Downloads = new DownloadStore(Paths.DownloadsFile);
         Settings = new SettingsStore(Paths.SettingsFile);
+        Downloads = new DownloadStore(Paths.DownloadsFile);
         ChromiumUpdates = new ChromiumUpdateStore(Paths.ChromiumUpdateFile);
         AppUpdates = new AppUpdateStore(Paths.AppUpdateFile);
         Sessions = new SessionStore(Paths.SessionFile);
@@ -34,6 +32,9 @@ public sealed class AppServices
 
     private ExtensionStoreInstaller? _extensionStore;
     private Task<CoreWebView2Environment>? _environmentTask;
+    private readonly object _profileStoresLock = new();
+    private readonly Dictionary<string, HistoryStore> _historyStores = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, BookmarkStore> _bookmarkStores = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Downloads extension packages from the Chrome Web Store and Microsoft Edge Add-ons.</summary>
     public ExtensionStoreInstaller ExtensionStore =>
@@ -112,10 +113,55 @@ public sealed class AppServices
     }
 
     public AppPaths Paths { get; }
-    public HistoryStore History { get; }
-    public BookmarkStore Bookmarks { get; }
     public DownloadStore Downloads { get; }
     public SettingsStore Settings { get; }
+
+    /// <summary>History for the active profile.</summary>
+    public HistoryStore History => GetHistory(Settings.Current.ActiveProfileId);
+
+    /// <summary>Bookmarks for the active profile.</summary>
+    public BookmarkStore Bookmarks => GetBookmarks(Settings.Current.ActiveProfileId);
+
+    /// <summary>Returns the history store for one profile, loaded on first use.</summary>
+    public HistoryStore GetHistory(string? profileId)
+    {
+        var key = AppPaths.NormalizeProfileKey(profileId);
+        lock (_profileStoresLock)
+        {
+            if (!_historyStores.TryGetValue(key, out var store))
+            {
+                var path = Paths.HistoryFileForProfile(key);
+                EnsureProfileDataFolder(path);
+                store = new HistoryStore(path);
+                _historyStores[key] = store;
+            }
+            return store;
+        }
+    }
+
+    /// <summary>Returns the bookmark store for one profile, loaded on first use.</summary>
+    public BookmarkStore GetBookmarks(string? profileId)
+    {
+        var key = AppPaths.NormalizeProfileKey(profileId);
+        lock (_profileStoresLock)
+        {
+            if (!_bookmarkStores.TryGetValue(key, out var store))
+            {
+                var path = Paths.BookmarksFileForProfile(key);
+                EnsureProfileDataFolder(path);
+                store = new BookmarkStore(path);
+                _bookmarkStores[key] = store;
+            }
+            return store;
+        }
+    }
+
+    private static void EnsureProfileDataFolder(string filePath)
+    {
+        var folder = Path.GetDirectoryName(filePath);
+        if (!string.IsNullOrEmpty(folder))
+            Directory.CreateDirectory(folder);
+    }
     public ChromiumUpdateStore ChromiumUpdates { get; }
     public AppUpdateStore AppUpdates { get; }
     public SessionStore Sessions { get; }

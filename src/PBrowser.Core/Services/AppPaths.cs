@@ -1,3 +1,5 @@
+using PBrowser.Core.Models;
+
 namespace PBrowser.Core.Services;
 
 /// <summary>
@@ -24,6 +26,47 @@ public sealed class AppPaths
     public string FaviconsFolder => Path.Combine(Root, "Favicons");
     public string WallpapersFolder => Path.Combine(Root, "Wallpapers");
     public string WebView2DataFolder => Path.Combine(Root, "WebView2");
+    public string ProfilesFolder => Path.Combine(Root, "Profiles");
+    public string ProfilePicturesFolder => Path.Combine(Root, "ProfilePictures");
+
+    /// <summary>Returns the data folder for one profile.</summary>
+    public string ProfileFolder(string profileId) =>
+        Path.Combine(ProfilesFolder, NormalizeProfileKey(profileId));
+
+    /// <summary>
+    /// Returns the history file for a profile. The default profile keeps the
+    /// original shared history file so existing data carries over.
+    /// </summary>
+    public string HistoryFileForProfile(string profileId) =>
+        IsDefaultProfile(profileId)
+            ? HistoryFile
+            : Path.Combine(ProfileFolder(profileId), "history.json");
+
+    /// <summary>
+    /// Returns the bookmarks file for a profile. The default profile keeps the
+    /// original shared bookmarks file so existing data carries over.
+    /// </summary>
+    public string BookmarksFileForProfile(string profileId) =>
+        IsDefaultProfile(profileId)
+            ? BookmarksFile
+            : Path.Combine(ProfileFolder(profileId), "bookmarks.json");
+
+    /// <summary>Makes a profile ID safe to use as a folder name.</summary>
+    public static string NormalizeProfileKey(string? profileId)
+    {
+        var text = (profileId ?? "").Trim();
+        if (text.Length == 0 || text.Length > 40)
+            return BrowserSettings.DefaultProfileId;
+        foreach (var ch in text)
+        {
+            if (!char.IsAsciiLetterOrDigit(ch) && ch is not '-' and not '_')
+                return BrowserSettings.DefaultProfileId;
+        }
+        return text;
+    }
+
+    private static bool IsDefaultProfile(string? profileId) =>
+        string.Equals(NormalizeProfileKey(profileId), BrowserSettings.DefaultProfileId, StringComparison.OrdinalIgnoreCase);
 
     public void EnsureCreated() => Directory.CreateDirectory(Root);
 }

@@ -128,12 +128,15 @@ public sealed class BrowserProfile
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string Name { get; set; } = "Personal";
     public int ColorIndex { get; set; }
+    // Empty means use the letter avatar; otherwise this is a copied image file.
+    public string PicturePath { get; set; } = "";
 
     public BrowserProfile Clone() => new()
     {
         Id = Id,
         Name = Name,
-        ColorIndex = ColorIndex
+        ColorIndex = ColorIndex,
+        PicturePath = PicturePath
     };
 }
 

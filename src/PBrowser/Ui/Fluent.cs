@@ -3,6 +3,7 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using PBrowser.Core.Services;
 using Windows.UI;
 using Brush = Microsoft.UI.Xaml.Media.Brush;
@@ -358,29 +359,60 @@ public static class Fluent
         Color.FromArgb(255, 96, 94, 92)
     };
 
-    /// <summary>Round profile avatar that shows the first letter of the profile name.</summary>
-    public static Border Avatar(string name, int colorIndex, double size = 28)
+    /// <summary>
+    /// Round profile avatar. It shows the first letter of the profile name, or
+    /// the profile picture when one is set.
+    /// </summary>
+    public static Border Avatar(string name, int colorIndex, double size = 28, string? picturePath = null)
     {
         var index = ((colorIndex % ProfileColors.Length) + ProfileColors.Length) % ProfileColors.Length;
         var label = (name ?? "").Trim();
         var initial = label.Length > 0 ? char.ToUpperInvariant(label[0]).ToString() : "?";
-        return new Border
+        var border = new Border
         {
             Width = size,
             Height = size,
             CornerRadius = new CornerRadius(size / 2),
             Background = new SolidColorBrush(ProfileColors[index]),
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = new TextBlock
-            {
-                Text = initial,
-                FontSize = Math.Round(size * 0.44),
-                FontWeight = FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(Colors.White),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
-            }
+            VerticalAlignment = VerticalAlignment.Center
         };
+
+        var path = (picturePath ?? "").Trim();
+        if (path.Length > 0)
+        {
+            try
+            {
+                if (File.Exists(path))
+                {
+                    var bitmap = new BitmapImage
+                    {
+                        DecodePixelWidth = Math.Max(1, (int)Math.Round(size * 2))
+                    };
+                    bitmap.UriSource = new Uri(Path.GetFullPath(path));
+                    border.Background = new ImageBrush
+                    {
+                        ImageSource = bitmap,
+                        Stretch = Stretch.UniformToFill
+                    };
+                    return border;
+                }
+            }
+            catch
+            {
+                // Fall back to the letter when the picture cannot be loaded.
+            }
+        }
+
+        border.Child = new TextBlock
+        {
+            Text = initial,
+            FontSize = Math.Round(size * 0.44),
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(Colors.White),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        return border;
     }
 
     public static Border EmptyTile(string glyph, double size = 48)

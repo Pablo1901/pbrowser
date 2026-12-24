@@ -60,7 +60,6 @@ public sealed class DownloadsPopupWindow : Window
 
         Title = "Downloads";
         _root.RequestedTheme = theme;
-        _root.Background = Palette.SolidBackground;
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -95,30 +94,9 @@ public sealed class DownloadsPopupWindow : Window
         Grid.SetRow(footer, 2);
         _root.Children.Add(footer);
 
-        Content = new Border
-        {
-            Background = Palette.SolidBackground,
-            BorderBrush = Palette.CardStroke,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(0),
-            Child = _root
-        };
-
-        try { AppWindow.IsShownInSwitchers = false; } catch { }
-        try
-        {
-            if (AppWindow.Presenter is OverlappedPresenter presenter)
-            {
-                presenter.IsResizable = false;
-                presenter.IsMaximizable = false;
-                presenter.IsMinimizable = false;
-                presenter.SetBorderAndTitleBar(true, false);
-            }
-        }
-        catch
-        {
-            // Keep the default presenter when it cannot be changed.
-        }
+        Content = PopupWindowChrome.CreateFrame(_root);
+        PopupWindowChrome.ApplyMaterial(this, _root, services.Settings.Current.UseMica);
+        PopupWindowChrome.ConfigureSmallWindow(this);
 
         _widthPx = (int)Math.Round(WidthDip * _scale);
         _heightPx = (int)Math.Round(MinHeightDip * _scale);
@@ -226,7 +204,7 @@ public sealed class DownloadsPopupWindow : Window
         var button = new Button
         {
             Content = content,
-            Background = Palette.SolidBackground,
+            Background = Palette.NtpBackground,
             BorderThickness = new Thickness(0),
             CornerRadius = new CornerRadius(0),
             Padding = new Thickness(14, 9, 14, 9),
@@ -282,31 +260,8 @@ public sealed class DownloadsPopupWindow : Window
         }
     }
 
-    private void MoveToAnchor(int width, int height)
-    {
-        try
-        {
-            var center = new PointInt32(
-                _anchor.X + Math.Max(1, _anchor.Width) / 2,
-                _anchor.Y + Math.Max(1, _anchor.Height) / 2);
-            var display = DisplayArea.GetFromPoint(center, DisplayAreaFallback.Primary);
-            var work = display.WorkArea;
-            var gap = (int)Math.Round(6 * _scale);
-            var margin = (int)Math.Round(8 * _scale);
-
-            var x = _anchor.X + _anchor.Width / 2 - width / 2;
-            var y = _anchor.Y + _anchor.Height + gap;
-            x = Math.Clamp(x, work.X + margin, Math.Max(work.X + margin, work.X + work.Width - width - margin));
-            if (y + height > work.Y + work.Height - margin)
-                y = Math.Max(work.Y + margin, _anchor.Y - height - gap);
-            y = Math.Clamp(y, work.Y + margin, Math.Max(work.Y + margin, work.Y + work.Height - height - margin));
-            AppWindow.MoveAndResize(new RectInt32(x, y, Math.Max(1, width), Math.Max(1, height)));
-        }
-        catch
-        {
-            // Keep the default window placement.
-        }
-    }
+    private void MoveToAnchor(int width, int height) =>
+        PopupWindowChrome.MoveToAnchor(this, _anchor, _scale, width, height);
 
     private sealed class DownloadPopupRow
     {

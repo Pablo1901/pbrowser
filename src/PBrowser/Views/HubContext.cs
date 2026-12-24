@@ -22,6 +22,7 @@ public sealed class HubContext
     public required Func<string> GetAppUpdateSummary { get; init; }
     public required Func<Task> CheckForAppUpdatesAsync { get; init; }
     public required Func<string, Task> SwitchProfileAsync { get; init; }
+    public required Func<Task<string?>> PickProfilePictureAsync { get; init; }
 
     public required Func<Task<IReadOnlyList<BrowserExtensionItem>>> GetExtensionsAsync { get; init; }
     public required Func<Task<string?>> PickExtensionFolderAsync { get; init; }

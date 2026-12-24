@@ -169,12 +169,12 @@ public sealed partial class MainWindow
             return;
 
         var profile = _services.Settings.Current.ActiveProfile;
-        var signature = profile.Id + "|" + profile.Name + "|" + profile.ColorIndex;
+        var signature = profile.Id + "|" + profile.Name + "|" + profile.ColorIndex + "|" + profile.PicturePath;
         if (!string.Equals(signature, _profileButtonSignature, StringComparison.Ordinal))
         {
             _profileButtonSignature = signature;
             _profileAvatarHost.Children.Clear();
-            _profileAvatarHost.Children.Add(Fluent.Avatar(profile.Name, profile.ColorIndex, 26));
+            _profileAvatarHost.Children.Add(Fluent.Avatar(profile.Name, profile.ColorIndex, 26, profile.PicturePath));
         }
         ToolTipService.SetToolTip(_profileButton, _isPrivateWindow
             ? $"Profile: {profile.Name} (InPrivate windows use a private session)"
@@ -272,12 +272,19 @@ public sealed partial class MainWindow
 
         _appliedProfileId = activeProfileId;
         UpdateProfileButton();
+        RefreshBookmarksBar();
+        if (_openHub is not null)
+            _hubView.RefreshCurrent();
+        RefreshNewTabIfVisible();
         _settingsView?.Refresh();
         _ = ReloadTabsForProfileChangeAsync();
     }
 
     private async Task ReloadTabsForProfileChangeAsync()
     {
+        // Pending title updates belong to the previous profile's history.
+        _pendingHistoryTitles.Clear();
+        _historyTitleTimer?.Stop();
         // Extensions belong to a WebView2 profile, so the extension host must
         // connect again with the new active profile.
         ResetExtensionHost();

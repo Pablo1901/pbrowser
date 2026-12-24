@@ -24,6 +24,7 @@ public static class Palette
     public static readonly SolidColorBrush CardBackground = new(Color.FromArgb(18, 255, 255, 255));
     public static readonly SolidColorBrush CardBackgroundStrong = new(Color.FromArgb(38, 255, 255, 255));
     public static readonly SolidColorBrush PopupBackground = new(Color.FromArgb(255, 43, 43, 43));
+    public static readonly AcrylicBrush SurfacePopup = new();
     public static readonly SolidColorBrush SolidBackground = new(Color.FromArgb(255, 32, 32, 32));
     public static readonly SolidColorBrush WindowFallback = new(Color.FromArgb(255, 28, 28, 28));
     public static readonly SolidColorBrush TabActive = new(Color.FromArgb(40, 255, 255, 255));
@@ -45,6 +46,7 @@ public static class Palette
     static Palette()
     {
         AccentColor = Color.FromArgb(255, 0, 120, 212);
+        SurfacePopup.TintOpacity = 0.80;
         ApplyColors();
     }
 
@@ -136,6 +138,8 @@ public static class Palette
             CardBackground.Color = C(18, 255, 255, 255);
             CardBackgroundStrong.Color = C(38, 255, 255, 255);
             PopupBackground.Color = C(255, 43, 43, 43);
+            SurfacePopup.TintColor = C(255, 40, 40, 40);
+            SurfacePopup.FallbackColor = C(255, 43, 43, 43);
             SolidBackground.Color = C(255, 32, 32, 32);
             WindowFallback.Color = C(255, 28, 28, 28);
             TabActive.Color = C(40, 255, 255, 255);
@@ -164,6 +168,8 @@ public static class Palette
             CardBackground.Color = C(170, 255, 255, 255);
             CardBackgroundStrong.Color = C(235, 255, 255, 255);
             PopupBackground.Color = C(255, 249, 249, 249);
+            SurfacePopup.TintColor = C(255, 247, 247, 247);
+            SurfacePopup.FallbackColor = C(255, 250, 250, 250);
             SolidBackground.Color = C(255, 243, 243, 243);
             WindowFallback.Color = C(255, 243, 243, 243);
             TabActive.Color = C(200, 255, 255, 255);

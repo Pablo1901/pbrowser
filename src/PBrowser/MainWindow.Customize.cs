@@ -27,6 +27,7 @@ public sealed partial class MainWindow
     private ExtensionPinTarget _extensionsTarget;
     private ExtensionPopupWindow? _extensionPopupWindow;
     private DownloadsPopupWindow? _downloadsPopupWindow;
+    private HistoryPopupWindow? _historyPopupWindow;
 
     private enum ExtensionPinTarget
     {
@@ -136,6 +137,7 @@ public sealed partial class MainWindow
             else if (id == BrowserItemIds.Home)
             {
                 button = Fluent.ToolbarButton(meta.Value.Glyph, meta.Value.Tooltip, (_, _) => GoHome());
+                AddMiddleClick(button, NewTab);
                 _homeButton = button;
             }
             else if (id == BrowserItemIds.Settings)
@@ -145,6 +147,10 @@ public sealed partial class MainWindow
             else if (id == BrowserItemIds.Downloads)
             {
                 button = CreateDownloadsToolbarButton(meta.Value.Glyph, meta.Value.Tooltip);
+            }
+            else if (id == BrowserItemIds.History)
+            {
+                button = CreateHistoryToolbarButton(meta.Value.Glyph, meta.Value.Tooltip);
             }
             else if (meta.Value.Section is HubSection section)
             {
@@ -227,6 +233,10 @@ public sealed partial class MainWindow
             else if (id == BrowserItemIds.Downloads)
             {
                 items.Children.Add(CreateDownloadsRailButton(meta.Value.Glyph, meta.Value.Tooltip));
+            }
+            else if (id == BrowserItemIds.History)
+            {
+                items.Children.Add(CreateHistoryRailButton(meta.Value.Glyph, meta.Value.Tooltip));
             }
             else if (meta.Value.Section is HubSection section)
             {
@@ -365,6 +375,28 @@ public sealed partial class MainWindow
         {
             if (button is not null)
                 OpenDownloadsPopup(button);
+        });
+        return button;
+    }
+
+    private Button CreateHistoryToolbarButton(string glyph, string tooltip)
+    {
+        Button? button = null;
+        button = Fluent.ToolbarButton(glyph, tooltip, (_, _) =>
+        {
+            if (button is not null)
+                OpenHistoryPopup(button);
+        });
+        return button;
+    }
+
+    private Button CreateHistoryRailButton(string glyph, string tooltip)
+    {
+        Button? button = null;
+        button = CreateRailButton(glyph, tooltip, () =>
+        {
+            if (button is not null)
+                OpenHistoryPopup(button);
         });
         return button;
     }
@@ -558,7 +590,7 @@ public sealed partial class MainWindow
         return new Border
         {
             Width = 360,
-            Background = Palette.PopupBackground,
+            Background = Palette.SurfacePopup,
             BorderBrush = Palette.CardStroke,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(12),
@@ -805,7 +837,7 @@ public sealed partial class MainWindow
         {
             var scale = _root.XamlRoot?.RasterizationScale ?? 1.0;
             var anchorRect = GetPopupAnchorScreenRect(anchor);
-            var popup = new ExtensionPopupWindow(_services, extensionId, url, anchorRect, scale,
+            var popup = new ExtensionPopupWindow(_services, extensionId, url, anchorRect, scale, _root.ActualTheme,
                 link => OpenNewTab(link, background: false));
             _extensionPopupWindow = popup;
             popup.Closed += (_, _) =>
@@ -867,6 +899,47 @@ public sealed partial class MainWindow
     {
         var popup = _downloadsPopupWindow;
         _downloadsPopupWindow = null;
+        if (popup is not null)
+        {
+            try { popup.Close(); } catch { }
+        }
+    }
+
+    /// <summary>Opens the recent history window below the pinned button.</summary>
+    private void OpenHistoryPopup(FrameworkElement anchor)
+    {
+        if (_isClosing || _root.XamlRoot is null)
+            return;
+        CloseHistoryPopup();
+        try
+        {
+            var scale = _root.XamlRoot?.RasterizationScale ?? 1.0;
+            var anchorRect = GetPopupAnchorScreenRect(anchor);
+            var popup = new HistoryPopupWindow(
+                _services,
+                anchorRect,
+                scale,
+                _root.ActualTheme,
+                () => OpenHub(HubSection.History),
+                url => NavigateInActiveTab(url));
+            _historyPopupWindow = popup;
+            popup.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_historyPopupWindow, popup))
+                    _historyPopupWindow = null;
+            };
+            popup.Activate();
+        }
+        catch (Exception ex)
+        {
+            ShowNotice("Could not open the history window: " + ex.Message, NoticeKind.Error);
+        }
+    }
+
+    private void CloseHistoryPopup()
+    {
+        var popup = _historyPopupWindow;
+        _historyPopupWindow = null;
         if (popup is not null)
         {
             try { popup.Close(); } catch { }

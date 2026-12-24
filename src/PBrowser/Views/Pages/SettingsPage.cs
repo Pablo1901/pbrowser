@@ -545,7 +545,7 @@ public sealed class SettingsPage : UserControl
     private StackPanel BuildProfilesSection()
     {
         var panel = new StackPanel { Spacing = 18 };
-        panel.Children.Add(Header("Profiles", "Choose who is using PBrowser. Each profile keeps its own cookies, site data, and sign-ins."));
+        panel.Children.Add(Header("Profiles", "Choose who is using PBrowser. Each profile keeps its own cookies, site data, bookmarks, history, and sign-ins."));
         panel.Children.Add(_profilesPanel);
 
         _addProfileButton = Fluent.SecondaryButton("Add profile", async (_, _) => await AddProfileAsync(), glyph: "\uE710");
@@ -553,7 +553,7 @@ public sealed class SettingsPage : UserControl
         panel.Children.Add(_addProfileButton);
 
         panel.Children.Add(Fluent.Caption(
-            "The active profile is shown in the toolbar. Switching profiles reloads open web tabs with the new profile. Bookmarks, history, and settings are shared on this device.",
+            "The active profile is shown in the toolbar. Each profile keeps its own bookmarks and history. Settings are shared on this device. Switching profiles reloads open web tabs with the new profile.",
             wrap: true));
         return panel;
     }
@@ -565,7 +565,7 @@ public sealed class SettingsPage : UserControl
         if (_addProfileButton.IsEnabled != canAdd)
             _addProfileButton.IsEnabled = canAdd;
         var signature = settings.ActiveProfileId + "|" + string.Join("\u001f",
-            settings.Profiles.Select(p => p.Id + "~" + p.Name + "~" + p.ColorIndex));
+            settings.Profiles.Select(p => p.Id + "~" + p.Name + "~" + p.ColorIndex + "~" + p.PicturePath));
         if (string.Equals(signature, _profilesSignature, StringComparison.Ordinal))
             return;
         _profilesSignature = signature;
@@ -584,7 +584,7 @@ public sealed class SettingsPage : UserControl
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var avatar = Fluent.Avatar(profile.Name, profile.ColorIndex, 40);
+        var avatar = Fluent.Avatar(profile.Name, profile.ColorIndex, 40, profile.PicturePath);
         avatar.VerticalAlignment = VerticalAlignment.Center;
         grid.Children.Add(avatar);
 
@@ -640,9 +640,19 @@ public sealed class SettingsPage : UserControl
             }
         }
 
-        var result = await ShowProfileDialogAsync("Add profile", "Add", "Profile " + (settings.Profiles.Count + 1), suggestedColor);
+        var result = await ShowProfileDialogAsync("Add profile", "Add", "Profile " + (settings.Profiles.Count + 1), suggestedColor, "");
         if (result is null)
             return;
+
+        var newId = Guid.NewGuid().ToString("N");
+        var picturePath = "";
+        if (result.Value.PicturePath.Length > 0)
+        {
+            var copied = await CopyProfilePictureAsync(result.Value.PicturePath, newId);
+            if (copied is null)
+                return;
+            picturePath = copied;
+        }
 
         await SaveAsync(updated =>
         {
@@ -650,19 +660,41 @@ public sealed class SettingsPage : UserControl
             {
                 updated.Profiles.Add(new BrowserProfile
                 {
-                    Id = Guid.NewGuid().ToString("N"),
+                    Id = newId,
                     Name = result.Value.Name,
-                    ColorIndex = result.Value.Color
+                    ColorIndex = result.Value.Color,
+                    PicturePath = picturePath
                 });
+            }
+            else if (picturePath.Length > 0)
+            {
+                TryDeleteManagedPicture(picturePath);
             }
         }, "Profile added");
     }
 
     private async Task RenameProfileAsync(BrowserProfile profile)
     {
-        var result = await ShowProfileDialogAsync("Edit profile", "Save", profile.Name, profile.ColorIndex);
+        var oldPicturePath = profile.PicturePath ?? "";
+        var result = await ShowProfileDialogAsync("Edit profile", "Save", profile.Name, profile.ColorIndex, oldPicturePath);
         if (result is null)
             return;
+
+        var picturePath = oldPicturePath;
+        if (!string.Equals(result.Value.PicturePath, oldPicturePath, StringComparison.OrdinalIgnoreCase))
+        {
+            if (result.Value.PicturePath.Length == 0)
+            {
+                picturePath = "";
+            }
+            else
+            {
+                var copied = await CopyProfilePictureAsync(result.Value.PicturePath, profile.Id);
+                if (copied is null)
+                    return;
+                picturePath = copied;
+            }
+        }
 
         await SaveAsync(updated =>
         {
@@ -671,7 +703,16 @@ public sealed class SettingsPage : UserControl
                 return;
             match.Name = result.Value.Name;
             match.ColorIndex = result.Value.Color;
+            match.PicturePath = picturePath;
         }, "Profile updated");
+
+        if (!string.Equals(picturePath, oldPicturePath, StringComparison.OrdinalIgnoreCase) &&
+            _context.Services.Settings.Current.Profiles.Any(p =>
+                p.Id.Equals(profile.Id, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(p.PicturePath, picturePath, StringComparison.Ordinal)))
+        {
+            TryDeleteManagedPicture(oldPicturePath);
+        }
     }
 
     private async Task DeleteProfileAsync(BrowserProfile profile)
@@ -688,7 +729,7 @@ public sealed class SettingsPage : UserControl
             XamlRoot = xamlRoot,
             Title = "Delete profile",
             Content = Fluent.Text(
-                $"Delete the {profile.Name} profile? Its cookies and site data stay on disk, but PBrowser stops using them. Bookmarks, history, and settings are kept.",
+                $"Delete the {profile.Name} profile? Its cookies, site data, bookmarks, and history stay on disk, but PBrowser stops using them. Settings and other profiles are kept.",
                 13, null, Palette.TextSecondary, wrap: true),
             PrimaryButtonText = "Delete",
             CloseButtonText = "Cancel",
@@ -717,7 +758,8 @@ public sealed class SettingsPage : UserControl
         }, "Profile deleted");
     }
 
-    private async Task<(string Name, int Color)?> ShowProfileDialogAsync(string title, string confirmText, string initialName, int initialColor)
+    private async Task<(string Name, int Color, string PicturePath)?> ShowProfileDialogAsync(
+        string title, string confirmText, string initialName, int initialColor, string initialPicturePath)
     {
         var xamlRoot = _context.GetXamlRoot();
         if (xamlRoot is null)
@@ -726,10 +768,91 @@ public sealed class SettingsPage : UserControl
         var nameBox = Fluent.TextBox("Profile name", initialName);
         nameBox.MaxLength = 40;
         var colorCombo = Fluent.ComboBox(Fluent.ProfileColorNames, Fluent.ProfileColorNames[Math.Clamp(initialColor, 0, Fluent.ProfileColorNames.Length - 1)], 180);
+        var selectedPicture = (initialPicturePath ?? "").Trim();
 
-        var panel = new StackPanel { Spacing = 12, MinWidth = 360 };
+        var modeGroup = "pb-profile-image-" + Guid.NewGuid().ToString("N");
+        var letterRadio = new RadioButton
+        {
+            Content = "Letter",
+            GroupName = modeGroup,
+            IsChecked = selectedPicture.Length == 0,
+            MinWidth = 0
+        };
+        var pictureRadio = new RadioButton
+        {
+            Content = "Picture",
+            GroupName = modeGroup,
+            IsChecked = selectedPicture.Length > 0,
+            MinWidth = 0
+        };
+        var pictureName = Fluent.Caption(
+            selectedPicture.Length > 0 ? Path.GetFileName(selectedPicture) : "No picture selected",
+            ellipsis: true);
+        pictureName.MaxWidth = 220;
+        pictureName.VerticalAlignment = VerticalAlignment.Center;
+
+        var preview = new ContentPresenter
+        {
+            Width = 56,
+            Height = 56,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        void UpdatePreview()
+        {
+            var name = nameBox.Text.Trim();
+            if (name.Length == 0)
+                name = initialName;
+            var color = Math.Max(0, colorCombo.SelectedIndex);
+            var usePicture = pictureRadio.IsChecked == true && selectedPicture.Length > 0;
+            preview.Content = Fluent.Avatar(name, color, 56, usePicture ? selectedPicture : null);
+        }
+
+        var chooseButton = Fluent.SecondaryButton("Choose picture…", async (_, _) =>
+        {
+            var picked = await _context.PickProfilePictureAsync();
+            if (string.IsNullOrWhiteSpace(picked))
+                return;
+            try
+            {
+                if (new FileInfo(picked).Length > 10 * 1024 * 1024)
+                {
+                    _context.Notify("Choose a picture smaller than 10 MB.", NoticeKind.Warning);
+                    return;
+                }
+            }
+            catch
+            {
+                // The copy step reports a file that cannot be read.
+            }
+            selectedPicture = picked;
+            pictureName.Text = Path.GetFileName(picked);
+            pictureRadio.IsChecked = true;
+            UpdatePreview();
+        });
+        letterRadio.Checked += (_, _) => UpdatePreview();
+        pictureRadio.Checked += (_, _) => UpdatePreview();
+        nameBox.TextChanged += (_, _) => UpdatePreview();
+        colorCombo.SelectionChanged += (_, _) => UpdatePreview();
+
+        var modes = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
+        modes.Children.Add(letterRadio);
+        modes.Children.Add(pictureRadio);
+        var pictureRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        pictureRow.Children.Add(chooseButton);
+        pictureRow.Children.Add(pictureName);
+        var imageSide = new StackPanel { Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+        imageSide.Children.Add(modes);
+        imageSide.Children.Add(pictureRow);
+        var imageBox = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+        imageBox.Children.Add(preview);
+        imageBox.Children.Add(imageSide);
+
+        var panel = new StackPanel { Spacing = 12, MinWidth = 380 };
         panel.Children.Add(Fluent.FormField("Profile name", nameBox, "Shown in the toolbar and in this list."));
         panel.Children.Add(Fluent.FormField("Profile color", colorCombo));
+        panel.Children.Add(Fluent.FormField("Profile image", imageBox, "Use the first letter or choose your own picture."));
+        UpdatePreview();
 
         var dialog = new ContentDialog
         {
@@ -759,7 +882,58 @@ public sealed class SettingsPage : UserControl
             _context.Notify("Enter a name for the profile.", NoticeKind.Warning);
             return null;
         }
-        return (name, Math.Max(0, colorCombo.SelectedIndex));
+        var usePicture = pictureRadio.IsChecked == true;
+        if (usePicture && selectedPicture.Length == 0)
+        {
+            _context.Notify("Choose a picture, or select Letter to use the profile name.", NoticeKind.Warning);
+            return null;
+        }
+        return (name, Math.Max(0, colorCombo.SelectedIndex), usePicture ? selectedPicture : "");
+    }
+
+    private async Task<string?> CopyProfilePictureAsync(string sourcePath, string profileId)
+    {
+        try
+        {
+            var folder = _context.Services.Paths.ProfilePicturesFolder;
+            Directory.CreateDirectory(folder);
+            var extension = Path.GetExtension(sourcePath).ToLowerInvariant();
+            if (extension.Length == 0 || extension.Length > 8 ||
+                extension.Any(ch => !char.IsAsciiLetterOrDigit(ch) && ch != '.'))
+            {
+                extension = ".png";
+            }
+            var target = Path.Combine(
+                folder,
+                "profile-" + profileId + "-" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + extension);
+            await using var source = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            await using var destination = new FileStream(target, FileMode.Create, FileAccess.Write, FileShare.None);
+            await source.CopyToAsync(destination);
+            return target;
+        }
+        catch (Exception ex)
+        {
+            _context.Notify("Could not use that picture: " + ex.Message, NoticeKind.Error);
+            return null;
+        }
+    }
+
+    private void TryDeleteManagedPicture(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return;
+        try
+        {
+            var folder = Path.GetFullPath(_context.Services.Paths.ProfilePicturesFolder)
+                .TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            var full = Path.GetFullPath(path);
+            if (full.StartsWith(folder, StringComparison.OrdinalIgnoreCase) && File.Exists(full))
+                File.Delete(full);
+        }
+        catch
+        {
+            // Old pictures are cleaned up on a best-effort basis.
+        }
     }
 
     // ------------------------------------------------------------------
@@ -780,7 +954,7 @@ public sealed class SettingsPage : UserControl
         panel.Children.Add(_importHost);
         panel.Children.Add(_importScanButton);
         panel.Children.Add(Fluent.Caption(
-            "Import copies the selected bookmarks and history into PBrowser. Existing items are kept and duplicates are skipped. Nothing is uploaded.",
+            "Import copies the selected bookmarks and history into the active profile. Existing items are kept and duplicates are skipped. Nothing is uploaded.",
             wrap: true));
         return panel;
     }
@@ -1563,8 +1737,11 @@ public sealed class SettingsPage : UserControl
 
         try
         {
-            await _context.Services.Bookmarks.ClearAsync();
-            await _context.Services.History.ClearAsync();
+            foreach (var profile in _context.Services.Settings.Current.Profiles.ToList())
+            {
+                await _context.Services.GetBookmarks(profile.Id).ClearAsync();
+                await _context.Services.GetHistory(profile.Id).ClearAsync();
+            }
             await _context.Services.Downloads.ClearAsync();
             _context.Services.SitePermissions.ClearAll();
             _context.Services.Sessions.Clear();

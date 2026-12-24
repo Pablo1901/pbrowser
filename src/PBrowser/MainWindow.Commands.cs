@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -61,6 +62,82 @@ public sealed partial class MainWindow
             core.Stop();
         else
             core.Reload();
+    }
+
+    private static void AddMiddleClick(Button button, Action action)
+    {
+        button.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
+        {
+            if (!e.GetCurrentPoint(button).Properties.IsMiddleButtonPressed)
+                return;
+            e.Handled = true;
+            action();
+        }), handledEventsToo: true);
+    }
+
+    private static bool IsHistoryTargetUrl(string? url) =>
+        !string.IsNullOrWhiteSpace(url) &&
+        (UrlHelper.IsHttpUrl(url) ||
+         url.StartsWith("file:", StringComparison.OrdinalIgnoreCase) ||
+         url.StartsWith("chrome-extension://", StringComparison.OrdinalIgnoreCase));
+
+    private void OpenReloadInNewTab()
+    {
+        if (_openHub is not null || _isClosing)
+            return;
+        var tab = _activeTab;
+        if (tab is not { Kind: BrowserTabKind.Web })
+            return;
+        var source = tab.WebView?.CoreWebView2?.Source;
+        var url = IsHistoryTargetUrl(source) ? source! : tab.Url;
+        if (!IsHistoryTargetUrl(url))
+            return;
+        OpenNewTab(url, background: false);
+    }
+
+    private async Task OpenHistoryStepInNewTabAsync(int delta)
+    {
+        if (_openHub is not null || _isClosing)
+            return;
+        var tab = _activeTab;
+        if (tab is not { Kind: BrowserTabKind.Web } || tab.WebView?.CoreWebView2 is not { } core)
+            return;
+        if (delta < 0 && !core.CanGoBack)
+            return;
+        if (delta > 0 && !core.CanGoForward)
+            return;
+
+        string? target = null;
+        try
+        {
+            var json = await core.CallDevToolsProtocolMethodAsync("Page.getNavigationHistory", "{}");
+            if (string.IsNullOrWhiteSpace(json))
+                return;
+            using var document = JsonDocument.Parse(json);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object ||
+                !root.TryGetProperty("currentIndex", out var indexElement) ||
+                !indexElement.TryGetInt32(out var currentIndex) ||
+                !root.TryGetProperty("entries", out var entries) ||
+                entries.ValueKind != JsonValueKind.Array)
+                return;
+            var targetIndex = currentIndex + delta;
+            if (targetIndex < 0 || targetIndex >= entries.GetArrayLength())
+                return;
+            var entry = entries[targetIndex];
+            if (entry.ValueKind == JsonValueKind.Object &&
+                entry.TryGetProperty("url", out var urlElement) &&
+                urlElement.ValueKind == JsonValueKind.String)
+                target = urlElement.GetString();
+        }
+        catch
+        {
+            return;
+        }
+
+        if (_isClosing || !_tabs.Contains(tab) || !IsHistoryTargetUrl(target))
+            return;
+        OpenNewTab(target, background: false);
     }
 
     private void SwitchTab(int delta)
@@ -613,6 +690,7 @@ public sealed partial class MainWindow
             GetAppUpdateSummary = GetAppUpdateSummary,
             CheckForAppUpdatesAsync = CheckForAppUpdatesManuallyAsync,
             SwitchProfileAsync = SwitchProfileAsync,
+            PickProfilePictureAsync = PickProfilePictureAsync,
             GetExtensionsAsync = GetExtensionsAsync,
             PickExtensionFolderAsync = PickExtensionFolderAsync,
             InstallExtensionAsync = InstallExtensionAsync,
