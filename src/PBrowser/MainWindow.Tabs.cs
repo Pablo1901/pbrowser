@@ -217,15 +217,17 @@ public sealed partial class MainWindow
         // The title reaches the close button's empty padding, so more text fits.
         // Long titles clip at the column edge and fade out instead of using an ellipsis.
         var title = Fluent.Text("New tab", 12, null, Palette.TextSecondary);
-        title.Foreground = CreateTabTitleBrush(Palette.TextSecondary);
-        title.TextTrimming = TextTrimming.None;
+        title.Foreground = Palette.TextSecondary;
+        title.TextTrimming = TextTrimming.Clip;
         title.VerticalAlignment = VerticalAlignment.Center;
         // Extra left space when no mute button shows; bottom space lifts the
         // text line so the glyphs look centered with the site icon.
         title.Margin = new Thickness(4, 0, 0, 2);
-        title.SizeChanged += (_, e) =>
+        // Only fade the end when the title is clipped; fitted titles stay solid.
+        title.IsTextTrimmedChanged += (_, _) =>
         {
-            title.Clip = new RectangleGeometry { Rect = new Rect(0, 0, e.NewSize.Width, e.NewSize.Height) };
+            var highlighted = ReferenceEquals(tab, _activeTab) || tab.IsHovered;
+            ApplyTabTitleBrush(title, highlighted ? Palette.TextPrimary : Palette.TextSecondary);
         };
         Grid.SetColumn(title, 2);
         grid.Children.Add(title);
@@ -323,6 +325,12 @@ public sealed partial class MainWindow
 
     private static void ApplyTabTitleBrush(TextBlock title, SolidColorBrush source)
     {
+        if (!title.IsTextTrimmed)
+        {
+            if (!ReferenceEquals(title.Foreground, source))
+                title.Foreground = source;
+            return;
+        }
         if (title.Foreground is LinearGradientBrush brush && brush.GradientStops.Count == 3)
         {
             var color = source.Color;

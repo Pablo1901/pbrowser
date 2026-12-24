@@ -42,6 +42,8 @@ public sealed partial class MainWindow
     private string _autofillTyped = "";
     private string _autofillText = "";
     private int _autofillSuggestionIndex = -1;
+    private int _selectionVersion;
+    private string? _pendingTypedInput;
     private bool _suggestionsOpenedOnce;
     private bool _suggestionAnimationsStopped;
     private TransitionCollection? _suggestionDefaultTransitions;
@@ -118,16 +120,27 @@ public sealed partial class MainWindow
             if (!_suggestionsPopup.IsOpen)
                 UpdateAddressBarFromTab(force: true);
         };
+        _addressBar.BeforeTextChanging += OnAddressBarBeforeTextChanging;
         _addressBar.TextChanged += (_, _) =>
         {
             if (_updatingAddressBar)
+            {
+                _pendingTypedInput = null;
                 return;
+            }
             if (_addressBar.FocusState == FocusState.Unfocused && !_addressBarUserEditing)
+            {
+                _pendingTypedInput = null;
                 return;
-            // A real edit abandons the earlier inline preview. The new text is
-            // what the user typed, and a new preview is built from it.
+            }
+            // A real edit abandons the earlier inline preview. Use the typed
+            // prefix computed before the edit, never autofill-added URL parts.
+            var typed = _pendingTypedInput ?? _addressBar.Text ?? "";
+            _pendingTypedInput = null;
             ResetAutofillState();
-            ShowSuggestionsForInput(_addressBar.Text);
+            if (!string.Equals(_addressBar.Text, typed, StringComparison.Ordinal))
+                SetAddressBarText(typed, typed.Length, 0);
+            ShowSuggestionsForInput(typed);
         };
         _addressBar.PreviewKeyDown += OnAddressBarPreviewKeyDown;
         _addressBar.KeyDown += OnAddressBarKeyDown;
@@ -136,6 +149,54 @@ public sealed partial class MainWindow
     // ------------------------------------------------------------------
     // Suggestions
     // ------------------------------------------------------------------
+
+    private void OnAddressBarBeforeTextChanging(TextBox sender, TextBoxBeforeTextChangingEventArgs args)
+    {
+        _pendingTypedInput = null;
+        if (_updatingAddressBar)
+            return;
+        if (_addressBar.FocusState == FocusState.Unfocused && !_addressBarUserEditing)
+            return;
+        _selectionVersion++;
+        if (_autofillText.Length == 0 || _autofillTyped.Length == 0 ||
+            !string.Equals(_addressBar.Text, _autofillText, StringComparison.Ordinal))
+            return;
+
+        var oldText = _autofillText;
+        var typed = _autofillTyped;
+        var newText = args.NewText ?? "";
+        var selectionStart = Math.Clamp(_addressBar.SelectionStart, 0, oldText.Length);
+        var selectionLength = Math.Clamp(_addressBar.SelectionLength, 0, oldText.Length - selectionStart);
+
+        if (selectionStart + selectionLength <= typed.Length)
+        {
+            // The edit is inside the typed prefix. Keep it, and remove only the
+            // untouched preview suffix when present at the end.
+            var suffix = oldText[typed.Length..];
+            if (suffix.Length == 0)
+                _pendingTypedInput = newText;
+            else if (newText.EndsWith(suffix, StringComparison.Ordinal))
+                _pendingTypedInput = newText[..^suffix.Length];
+            else
+                _pendingTypedInput = typed;
+            return;
+        }
+
+        // The edit is in the preview suffix. Discard the whole suffix and keep
+        // the typed prefix plus only the text the user just entered.
+        var insertedLength = newText.Length - (oldText.Length - selectionLength);
+        if (insertedLength < 0)
+        {
+            // Backspace/Delete with no selection inside the preview.
+            _pendingTypedInput = typed;
+            return;
+        }
+        var insertStart = Math.Min(selectionStart, newText.Length);
+        insertedLength = Math.Min(insertedLength, newText.Length - insertStart);
+        var inserted = newText.Substring(insertStart, insertedLength);
+        var keep = Math.Min(selectionStart, typed.Length);
+        _pendingTypedInput = typed[..keep] + inserted;
+    }
 
     private void OnAddressBarPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
@@ -733,9 +794,11 @@ public sealed partial class MainWindow
 
     private void ResetAutofillState()
     {
+        _selectionVersion++;
         _autofillTyped = "";
         _autofillText = "";
         _autofillSuggestionIndex = -1;
+        _pendingTypedInput = null;
     }
 
     /// <summary>
@@ -827,6 +890,7 @@ public sealed partial class MainWindow
             return;
         }
 
+        _selectionVersion++;
         _autofillTyped = typed;
         _autofillText = completion;
         _autofillSuggestionIndex = index;
@@ -844,8 +908,11 @@ public sealed partial class MainWindow
         var queue = _addressBar.DispatcherQueue;
         if (queue is null)
             return;
+        var version = _selectionVersion;
         void Ensure()
         {
+            if (version != _selectionVersion)
+                return;
             if (_addressBar.FocusState == FocusState.Unfocused)
                 return;
             if (!string.Equals(_addressBar.Text, expectedText, StringComparison.Ordinal))
