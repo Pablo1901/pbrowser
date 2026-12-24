@@ -39,9 +39,6 @@ public sealed partial class MainWindow
 
     private readonly List<SuggestionRow> _suggestionRows = new();
     private string _omniboxInput = "";
-    private string _autofillTyped = "";
-    private string _autofillText = "";
-    private int _autofillSuggestionIndex = -1;
     private bool _suggestionsOpenedOnce;
     private bool _suggestionAnimationsStopped;
     private TransitionCollection? _suggestionDefaultTransitions;
@@ -119,9 +116,6 @@ public sealed partial class MainWindow
                 return;
             if (_addressBar.FocusState == FocusState.Unfocused && !_addressBarUserEditing)
                 return;
-            // Any edit abandons the earlier inline completion. The next
-            // suggestion list builds a new completion from this input.
-            ResetAutofillState();
             ShowSuggestionsForInput(_addressBar.Text);
         };
         _addressBar.KeyDown += OnAddressBarKeyDown;
@@ -133,26 +127,6 @@ public sealed partial class MainWindow
 
     private void OnAddressBarKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (e.Key == VirtualKey.Back && HasAutofillSuffixSelected())
-        {
-            // Delete the last typed character, not the selected completion.
-            e.Handled = true;
-            var shorter = _autofillTyped.Length > 0 ? _autofillTyped[..^1] : "";
-            ResetAutofillState();
-            _updatingAddressBar = true;
-            try
-            {
-                _addressBar.Text = shorter;
-            }
-            finally
-            {
-                _updatingAddressBar = false;
-            }
-            _addressBar.SelectionStart = shorter.Length;
-            _addressBar.SelectionLength = 0;
-            ShowSuggestionsForInput(shorter);
-            return;
-        }
         if (e.Key == VirtualKey.Down)
         {
             if (_suggestions.Count > 0)
@@ -174,8 +148,8 @@ public sealed partial class MainWindow
             e.Handled = true;
             if (_suggestionIndex >= 0 && _suggestionIndex < _suggestions.Count)
                 AcceptSuggestion(_suggestions[_suggestionIndex]);
-            else if (_autofillSuggestionIndex >= 0 && _autofillSuggestionIndex < _suggestions.Count)
-                AcceptSuggestion(_suggestions[_autofillSuggestionIndex]);
+            else if (TryFindSuggestionForEnter(_addressBar.Text, out var enterIndex))
+                AcceptSuggestion(_suggestions[enterIndex]);
             else
                 SubmitAddressInput(_addressBar.Text);
         }
@@ -220,13 +194,14 @@ public sealed partial class MainWindow
             var fetched = await FetchSearchSuggestionsAsync(query, cts.Token);
             if (cts.IsCancellationRequested || fetched.Count == 0)
                 return;
-            // The text box can contain an inline completion; compare with the
-            // typed input so the fetched suggestions still arrive.
             if (!string.Equals((_omniboxInput ?? "").Trim(), query, StringComparison.Ordinal))
+                return;
+            // Do not swap the list while arrow keys are previewing a suggestion.
+            if (!string.Equals(_addressBar.Text, _omniboxInput, StringComparison.Ordinal))
                 return;
             var seen = new HashSet<string>(_suggestions.Select(s => s.Title), StringComparer.OrdinalIgnoreCase);
             // Real suggestions go before the generic "Search for" row so the
-            // first proposal is the one that can autofill the address bar.
+            // first proposal is the one Enter uses.
             var insertAt = _suggestions.FindIndex(s =>
                 s.Url is null && s.Query is not null && s.Title.StartsWith("Search for ", StringComparison.Ordinal));
             if (insertAt < 0)
@@ -316,7 +291,6 @@ public sealed partial class MainWindow
         _suggestionsOpenedOnce = true;
         PositionSuggestions();
         KeepFocusInAddressBar();
-        ApplyAutofillForInput(_omniboxInput);
     }
 
     private static bool SameSuggestion(SuggestionItem a, SuggestionItem b) =>
@@ -469,16 +443,8 @@ public sealed partial class MainWindow
             if (_addressBar.FocusState == FocusState.Unfocused)
             {
                 _addressBar.Focus(FocusState.Programmatic);
-                if (_autofillText.Length > 0 &&
-                    string.Equals(_addressBar.Text, _autofillText, StringComparison.Ordinal))
-                {
-                    _addressBar.SelectionStart = _autofillTyped.Length;
-                    _addressBar.SelectionLength = _autofillText.Length - _autofillTyped.Length;
-                }
-                else
-                {
-                    _addressBar.SelectionStart = _addressBar.Text.Length;
-                }
+                _addressBar.SelectionStart = _addressBar.Text.Length;
+                _addressBar.SelectionLength = 0;
             }
         }
 
@@ -705,65 +671,46 @@ public sealed partial class MainWindow
         return text.Length <= maxLength ? text : text[..Math.Max(0, maxLength - 1)] + "…";
     }
 
-    private void ResetAutofillState()
+    /// <summary>Returns true when a suggestion extends the typed text.</summary>
+    private bool TryFindSuggestionForEnter(string typed, out int index)
     {
-        _autofillTyped = "";
-        _autofillText = "";
-        _autofillSuggestionIndex = -1;
-    }
-
-    private bool HasAutofillSuffixSelected() =>
-        _autofillText.Length > 0 &&
-        string.Equals(_addressBar.Text, _autofillText, StringComparison.Ordinal) &&
-        _addressBar.SelectionStart == _autofillTyped.Length &&
-        _addressBar.SelectionLength == _autofillText.Length - _autofillTyped.Length;
-
-    /// <summary>Returns the full text of the first suggestion that extends the typed text.</summary>
-    private bool TryFindAutofill(string typed, out string completion, out int index)
-    {
-        completion = "";
         index = -1;
-        if (typed.Length == 0 || string.IsNullOrWhiteSpace(typed))
+        if (string.IsNullOrWhiteSpace(typed))
             return false;
         for (var i = 0; i < _suggestions.Count; i++)
         {
-            var candidate = GetAutofillText(_suggestions[i], typed);
-            if (candidate is null)
-                continue;
-            // Keep the typed spelling and append only the missing suffix.
-            completion = typed + candidate[typed.Length..];
-            index = i;
-            return true;
+            if (ExtendsTypedText(_suggestions[i], typed))
+            {
+                index = i;
+                return true;
+            }
         }
         return false;
     }
 
-    private static string? GetAutofillText(SuggestionItem suggestion, string typed)
+    private static bool ExtendsTypedText(SuggestionItem suggestion, string typed)
     {
-        if (IsAutofillExtension(suggestion.Query, typed))
-            return suggestion.Query;
+        if (IsExtension(suggestion.Query, typed))
+            return true;
         if (!string.IsNullOrEmpty(suggestion.Url))
         {
             var url = suggestion.Url!;
             var typedHasScheme = typed.Contains("://", StringComparison.Ordinal) ||
                 typed.StartsWith("file:", StringComparison.OrdinalIgnoreCase);
-            if (typedHasScheme && IsAutofillExtension(url, typed))
-                return url;
-            var display = AutofillUrlDisplay(url, typed);
-            if (IsAutofillExtension(display, typed))
-                return display;
+            if (typedHasScheme && IsExtension(url, typed))
+                return true;
+            if (IsExtension(ExtensionUrlDisplay(url, typed), typed))
+                return true;
         }
-        if (IsAutofillExtension(suggestion.Title, typed))
-            return suggestion.Title;
-        return null;
+        return IsExtension(suggestion.Title, typed);
     }
 
-    private static bool IsAutofillExtension(string? value, string typed) =>
+    private static bool IsExtension(string? value, string typed) =>
         !string.IsNullOrEmpty(value) &&
         value!.Length > typed.Length &&
         value.StartsWith(typed, StringComparison.OrdinalIgnoreCase);
 
-    private static string AutofillUrlDisplay(string url, string typed)
+    private static string ExtensionUrlDisplay(string url, string typed)
     {
         var display = url;
         if (display.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
@@ -775,66 +722,6 @@ public sealed partial class MainWindow
             display = display[4..];
         display = display.TrimEnd('/');
         return display;
-    }
-
-    private void ApplyAutofillForInput(string input)
-    {
-        var typed = input ?? "";
-        if (typed.Length == 0)
-            return;
-        var current = _addressBar.Text ?? "";
-        var showingOurs = _autofillText.Length > 0 &&
-            string.Equals(current, _autofillText, StringComparison.Ordinal) &&
-            string.Equals(_autofillTyped, typed, StringComparison.Ordinal);
-        if (!string.Equals(current, typed, StringComparison.Ordinal) && !showingOurs)
-            return;
-
-        if (!TryFindAutofill(typed, out var completion, out var index))
-        {
-            if (showingOurs)
-            {
-                _updatingAddressBar = true;
-                try
-                {
-                    _addressBar.Text = typed;
-                }
-                finally
-                {
-                    _updatingAddressBar = false;
-                }
-                _addressBar.SelectionStart = typed.Length;
-                _addressBar.SelectionLength = 0;
-            }
-            ResetAutofillState();
-            return;
-        }
-
-        if (showingOurs &&
-            string.Equals(completion, _autofillText, StringComparison.Ordinal) &&
-            index == _autofillSuggestionIndex)
-        {
-            _addressBar.SelectionStart = typed.Length;
-            _addressBar.SelectionLength = completion.Length - typed.Length;
-            return;
-        }
-
-        if (!string.Equals(_addressBar.Text, completion, StringComparison.Ordinal))
-        {
-            _updatingAddressBar = true;
-            try
-            {
-                _addressBar.Text = completion;
-            }
-            finally
-            {
-                _updatingAddressBar = false;
-            }
-        }
-        _addressBar.SelectionStart = typed.Length;
-        _addressBar.SelectionLength = completion.Length - typed.Length;
-        _autofillTyped = typed;
-        _autofillText = completion;
-        _autofillSuggestionIndex = index;
     }
 
     private void MoveSuggestionSelection(int delta)
@@ -849,10 +736,30 @@ public sealed partial class MainWindow
             next = 0;
         _suggestionIndex = next;
         _suggestionsList.SelectedIndex = next;
+        FillAddressBarFromSuggestion(_suggestions[next]);
         if (_suggestionsList.Items[next] is ListViewItem item)
         {
             try { item.StartBringIntoView(); } catch { }
         }
+    }
+
+    private void FillAddressBarFromSuggestion(SuggestionItem suggestion)
+    {
+        var text = suggestion.Url ?? suggestion.Query ?? suggestion.Title;
+        if (!string.Equals(_addressBar.Text, text, StringComparison.Ordinal))
+        {
+            _updatingAddressBar = true;
+            try
+            {
+                _addressBar.Text = text;
+            }
+            finally
+            {
+                _updatingAddressBar = false;
+            }
+        }
+        _addressBar.SelectionStart = text.Length;
+        _addressBar.SelectionLength = 0;
     }
 
     private void AcceptSuggestion(SuggestionItem suggestion)
@@ -896,7 +803,6 @@ public sealed partial class MainWindow
         _suggestionsList.Items.Clear();
         _suggestionIndex = -1;
         _omniboxInput = "";
-        ResetAutofillState();
         ResetSuggestionAnimationSession();
         if (_suggestionsPopup.IsOpen)
             _suggestionsPopup.IsOpen = false;

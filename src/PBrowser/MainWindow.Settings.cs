@@ -403,8 +403,29 @@ public sealed partial class MainWindow
             var webView = tab.WebView;
             if (webView?.CoreWebView2 is null || webView.Visibility == Visibility.Visible)
                 continue;
+            if (IsTabPlayingMedia(tab, webView))
+                continue;
             _memorySaverTimer.Start();
             return;
+        }
+    }
+
+    /// <summary>
+    /// Returns true when a tab is playing audio or video. Memory Saver keeps
+    /// these tabs awake so media does not pause in the background, like in
+    /// other browsers.
+    /// </summary>
+    private static bool IsTabPlayingMedia(BrowserTab tab, WebView2 webView)
+    {
+        if (tab.Media?.IsPlaying == true)
+            return true;
+        try
+        {
+            return webView.CoreWebView2?.IsDocumentPlayingAudio == true;
+        }
+        catch
+        {
+            return false;
         }
     }
 
@@ -425,6 +446,8 @@ public sealed partial class MainWindow
                 var webView = tab.WebView;
                 if (webView?.CoreWebView2 is null || webView.Visibility == Visibility.Visible)
                     continue;
+                if (IsTabPlayingMedia(tab, webView))
+                    continue;
                 _ = SuspendWebViewAsync(tab, webView);
             }
         };
@@ -438,6 +461,8 @@ public sealed partial class MainWindow
             if (_isClosing || !_tabs.Contains(tab) || ReferenceEquals(tab, _activeTab))
                 return;
             if (!_services.Settings.Current.MemorySaver || webView.Visibility == Visibility.Visible)
+                return;
+            if (IsTabPlayingMedia(tab, webView))
                 return;
             var core = webView.CoreWebView2;
             if (core is null)

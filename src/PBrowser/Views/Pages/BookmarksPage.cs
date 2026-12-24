@@ -370,33 +370,13 @@ public sealed class BookmarksPage : UserControl
 
         // WinUI 3 does not start a drag on a container that holds buttons through
         // CanDrag alone, so start it manually once the pointer moves. The
-        // checkbox and the edit/delete buttons keep their own clicks.
+        // checkbox and the edit/delete buttons keep their own clicks. Handled
+        // pointer events still reach these handlers so a click never leaves the
+        // move handler attached and starts a drag on a later hover.
         var cardDragAnchor = new Windows.Foundation.Point();
+        var cardDragArmed = false;
         var cardDragStarted = false;
-        PointerEventHandler? cardMoved = null;
-        PointerEventHandler? cardReleased = null;
-        cardMoved = (_, e) =>
-        {
-            if (cardDragStarted)
-                return;
-            var current = e.GetCurrentPoint(card);
-            if (Math.Abs(current.Position.X - cardDragAnchor.X) < 4 &&
-                Math.Abs(current.Position.Y - cardDragAnchor.Y) < 4)
-                return;
-            cardDragStarted = true;
-            if (cardMoved is not null)
-                card.PointerMoved -= cardMoved;
-            if (cardReleased is not null)
-                card.PointerReleased -= cardReleased;
-            _ = card.StartDragAsync(current);
-        };
-        cardReleased = (_, _) =>
-        {
-            if (cardMoved is not null)
-                card.PointerMoved -= cardMoved;
-            if (cardReleased is not null)
-                card.PointerReleased -= cardReleased;
-        };
+
         card.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
         {
             var point = e.GetCurrentPoint(card);
@@ -409,19 +389,30 @@ public sealed class BookmarksPage : UserControl
             if (button is not null && !ReferenceEquals(button, open))
                 return;
             cardDragAnchor = point.Position;
+            cardDragArmed = true;
             cardDragStarted = false;
-            if (cardMoved is not null)
-                card.PointerMoved += cardMoved;
-            if (cardReleased is not null)
-                card.PointerReleased += cardReleased;
         }), true);
-        card.PointerCanceled += (_, _) =>
+        card.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler((_, e) =>
         {
-            if (cardMoved is not null)
-                card.PointerMoved -= cardMoved;
-            if (cardReleased is not null)
-                card.PointerReleased -= cardReleased;
-        };
+            if (!cardDragArmed || cardDragStarted)
+                return;
+            var current = e.GetCurrentPoint(card);
+            if (!e.Pointer.IsInContact && !current.Properties.IsLeftButtonPressed)
+            {
+                cardDragArmed = false;
+                return;
+            }
+            if (Math.Abs(current.Position.X - cardDragAnchor.X) < 4 &&
+                Math.Abs(current.Position.Y - cardDragAnchor.Y) < 4)
+                return;
+            cardDragStarted = true;
+            cardDragArmed = false;
+            _ = card.StartDragAsync(current);
+        }), true);
+        PointerEventHandler cardRelease = (_, _) => cardDragArmed = false;
+        card.AddHandler(UIElement.PointerReleasedEvent, cardRelease, true);
+        card.AddHandler(UIElement.PointerCanceledEvent, cardRelease, true);
+        card.AddHandler(UIElement.PointerCaptureLostEvent, cardRelease, true);
 
         return card;
     }

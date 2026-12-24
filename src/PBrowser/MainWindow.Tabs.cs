@@ -406,7 +406,7 @@ public sealed partial class MainWindow
                 {
                     // Very small tabs stay icon-only so a center click always
                     // activates the tab instead of closing it.
-                    var showClose = compactClose && highlighted;
+                    var showClose = compactClose;
                     var closeVisibility = showClose ? Visibility.Visible : Visibility.Collapsed;
                     if (tab.CloseButton.Visibility != closeVisibility)
                         tab.CloseButton.Visibility = closeVisibility;
@@ -415,12 +415,12 @@ public sealed partial class MainWindow
                 }
                 else
                 {
-                    // Keep the button's space reserved so titles do not shift on hover.
+                    // Keep the close button visible on every unpinned tab.
                     var closeVisibility = tab.IsPinned ? Visibility.Collapsed : Visibility.Visible;
                     if (tab.CloseButton.Visibility != closeVisibility)
                         tab.CloseButton.Visibility = closeVisibility;
-                    tab.CloseButton.Opacity = highlighted ? 1 : 0;
-                    tab.CloseButton.IsHitTestVisible = highlighted && !tab.IsPinned;
+                    tab.CloseButton.Opacity = closeVisibility == Visibility.Visible ? 1 : 0;
+                    tab.CloseButton.IsHitTestVisible = closeVisibility == Visibility.Visible;
                 }
             }
 
@@ -1079,7 +1079,8 @@ public sealed partial class MainWindow
                     await _services.Bookmarks.RemoveAsync(bookmark.Id);
                     RefreshBookmarksBar();
                 }
-                _draggedBookmarkId = null;
+                if (_draggedBookmarkId == bookmark.Id)
+                    _draggedBookmarkId = null;
             };
             button.DragOver += (_, e) =>
             {
@@ -1099,53 +1100,7 @@ public sealed partial class MainWindow
 
             // WinUI 3 cannot start a drag on a Button through CanDrag alone, so
             // start it manually once the pointer moves past a small threshold.
-            var dragAnchor = new Windows.Foundation.Point();
-            var dragStarted = false;
-            PointerEventHandler? movedHandler = null;
-            PointerEventHandler? releasedHandler = null;
-            movedHandler = (_, e) =>
-            {
-                if (dragStarted)
-                    return;
-                var current = e.GetCurrentPoint(button);
-                if (Math.Abs(current.Position.X - dragAnchor.X) < 4 &&
-                    Math.Abs(current.Position.Y - dragAnchor.Y) < 4)
-                    return;
-                dragStarted = true;
-                if (movedHandler is not null)
-                    button.PointerMoved -= movedHandler;
-                if (releasedHandler is not null)
-                    button.PointerReleased -= releasedHandler;
-                _ = button.StartDragAsync(current);
-            };
-            releasedHandler = (_, _) =>
-            {
-                if (movedHandler is not null)
-                    button.PointerMoved -= movedHandler;
-                if (releasedHandler is not null)
-                    button.PointerReleased -= releasedHandler;
-            };
-            button.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
-            {
-                var point = e.GetCurrentPoint(button);
-                if (!point.Properties.IsLeftButtonPressed)
-                    return;
-                if ((e.KeyModifiers & VirtualKeyModifiers.Control) != 0)
-                    return;
-                dragAnchor = point.Position;
-                dragStarted = false;
-                if (movedHandler is not null)
-                    button.PointerMoved += movedHandler;
-                if (releasedHandler is not null)
-                    button.PointerReleased += releasedHandler;
-            }), true);
-            button.PointerCanceled += (_, _) =>
-            {
-                if (movedHandler is not null)
-                    button.PointerMoved -= movedHandler;
-                if (releasedHandler is not null)
-                    button.PointerReleased -= releasedHandler;
-            };
+            EnableBookmarkButtonDrag(button);
 
             // Right-click menu: edit or remove the bookmark.
             var menu = new MenuFlyout();
@@ -1167,6 +1122,54 @@ public sealed partial class MainWindow
 
         UpdateBookmarkOverflow();
         DispatcherQueue?.TryEnqueue(UpdateBookmarkOverflow);
+    }
+
+    /// <summary>
+    /// Starts dragging a bookmark button after a small pointer move. Button marks
+    /// PointerPressed and PointerReleased as handled, so the handlers use
+    /// AddHandler with handledEventsToo. The press state is tracked so a hover
+    /// move after a click never starts a new drag.
+    /// </summary>
+    private static void EnableBookmarkButtonDrag(Button button)
+    {
+        var anchor = new Windows.Foundation.Point();
+        var armed = false;
+        var started = false;
+
+        button.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
+        {
+            var point = e.GetCurrentPoint(button);
+            if (!point.Properties.IsLeftButtonPressed)
+                return;
+            if ((e.KeyModifiers & VirtualKeyModifiers.Control) != 0)
+                return;
+            anchor = point.Position;
+            armed = true;
+            started = false;
+        }), true);
+
+        button.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler((_, e) =>
+        {
+            if (!armed || started)
+                return;
+            var current = e.GetCurrentPoint(button);
+            if (!e.Pointer.IsInContact && !current.Properties.IsLeftButtonPressed)
+            {
+                armed = false;
+                return;
+            }
+            if (Math.Abs(current.Position.X - anchor.X) < 4 &&
+                Math.Abs(current.Position.Y - anchor.Y) < 4)
+                return;
+            started = true;
+            armed = false;
+            _ = button.StartDragAsync(current);
+        }), true);
+
+        PointerEventHandler release = (_, _) => armed = false;
+        button.AddHandler(UIElement.PointerReleasedEvent, release, true);
+        button.AddHandler(UIElement.PointerCanceledEvent, release, true);
+        button.AddHandler(UIElement.PointerCaptureLostEvent, release, true);
     }
 
     private async Task HandleBookmarkDropAsync(DragEventArgs e, string? targetId, int? dropIndex = null)
@@ -1349,7 +1352,8 @@ public sealed partial class MainWindow
                     await _services.Bookmarks.RemoveAsync(bookmark.Id);
                     RefreshBookmarksBar();
                 }
-                _draggedBookmarkId = null;
+                if (_draggedBookmarkId == bookmark.Id)
+                    _draggedBookmarkId = null;
             };
             button.DragOver += (sender, e) =>
             {
@@ -1365,53 +1369,7 @@ public sealed partial class MainWindow
             };
 
             // WinUI 3 cannot start a drag on a Button through CanDrag alone.
-            var overflowDragAnchor = new Windows.Foundation.Point();
-            var overflowDragStarted = false;
-            PointerEventHandler? overflowMoved = null;
-            PointerEventHandler? overflowReleased = null;
-            overflowMoved = (_, e) =>
-            {
-                if (overflowDragStarted)
-                    return;
-                var current = e.GetCurrentPoint(button);
-                if (Math.Abs(current.Position.X - overflowDragAnchor.X) < 4 &&
-                    Math.Abs(current.Position.Y - overflowDragAnchor.Y) < 4)
-                    return;
-                overflowDragStarted = true;
-                if (overflowMoved is not null)
-                    button.PointerMoved -= overflowMoved;
-                if (overflowReleased is not null)
-                    button.PointerReleased -= overflowReleased;
-                _ = button.StartDragAsync(current);
-            };
-            overflowReleased = (_, _) =>
-            {
-                if (overflowMoved is not null)
-                    button.PointerMoved -= overflowMoved;
-                if (overflowReleased is not null)
-                    button.PointerReleased -= overflowReleased;
-            };
-            button.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) =>
-            {
-                var point = e.GetCurrentPoint(button);
-                if (!point.Properties.IsLeftButtonPressed)
-                    return;
-                if ((e.KeyModifiers & VirtualKeyModifiers.Control) != 0)
-                    return;
-                overflowDragAnchor = point.Position;
-                overflowDragStarted = false;
-                if (overflowMoved is not null)
-                    button.PointerMoved += overflowMoved;
-                if (overflowReleased is not null)
-                    button.PointerReleased += overflowReleased;
-            }), true);
-            button.PointerCanceled += (_, _) =>
-            {
-                if (overflowMoved is not null)
-                    button.PointerMoved -= overflowMoved;
-                if (overflowReleased is not null)
-                    button.PointerReleased -= overflowReleased;
-            };
+            EnableBookmarkButtonDrag(button);
 
             var menu = new MenuFlyout();
             var editItem = new MenuFlyoutItem { Text = "Edit" };
