@@ -121,27 +121,7 @@ public sealed partial class MainWindow
                 UpdateAddressBarFromTab(force: true);
         };
         _addressBar.BeforeTextChanging += OnAddressBarBeforeTextChanging;
-        _addressBar.TextChanged += (_, _) =>
-        {
-            if (_updatingAddressBar)
-            {
-                _pendingTypedInput = null;
-                return;
-            }
-            if (_addressBar.FocusState == FocusState.Unfocused && !_addressBarUserEditing)
-            {
-                _pendingTypedInput = null;
-                return;
-            }
-            // A real edit abandons the earlier inline preview. Use the typed
-            // prefix computed before the edit, never autofill-added URL parts.
-            var typed = _pendingTypedInput ?? _addressBar.Text ?? "";
-            _pendingTypedInput = null;
-            ResetAutofillState();
-            if (!string.Equals(_addressBar.Text, typed, StringComparison.Ordinal))
-                SetAddressBarText(typed, typed.Length, 0);
-            ShowSuggestionsForInput(typed);
-        };
+        _addressBar.TextChanging += OnAddressBarTextChanging;
         _addressBar.PreviewKeyDown += OnAddressBarPreviewKeyDown;
         _addressBar.KeyDown += OnAddressBarKeyDown;
     }
@@ -158,44 +138,79 @@ public sealed partial class MainWindow
         if (_addressBar.FocusState == FocusState.Unfocused && !_addressBarUserEditing)
             return;
         _selectionVersion++;
-        if (_autofillText.Length == 0 || _autofillTyped.Length == 0 ||
-            !string.Equals(_addressBar.Text, _autofillText, StringComparison.Ordinal))
-            return;
+        _pendingTypedInput = ResolveTypedInputFromPreview(args.NewText ?? "");
+    }
 
-        var oldText = _autofillText;
+    private void OnAddressBarTextChanging(TextBox sender, TextBoxTextChangingEventArgs args)
+    {
+        if (_updatingAddressBar)
+        {
+            _pendingTypedInput = null;
+            return;
+        }
+        if (!args.IsContentChanging)
+            return;
+        if (_addressBar.FocusState == FocusState.Unfocused && !_addressBarUserEditing)
+        {
+            _pendingTypedInput = null;
+            return;
+        }
+
+        var newText = _addressBar.Text ?? "";
+        var pending = _pendingTypedInput;
+        _pendingTypedInput = null;
+        // Ignore an echo of our own preview assignment.
+        if (pending is null && _autofillText.Length > 0 &&
+            string.Equals(newText, _autofillText, StringComparison.Ordinal))
+            return;
+        var typed = pending ?? ResolveTypedInputFromPreview(newText);
+        ResetAutofillState();
+        if (!string.Equals(_addressBar.Text, typed, StringComparison.Ordinal))
+            SetAddressBarText(typed, typed.Length, 0);
+        ShowSuggestionsForInput(typed);
+    }
+
+    /// <summary>
+    /// Returns the typed prefix after an edit. Any part of an active inline
+    /// preview that the user did not type is removed, so autofill text can never
+    /// become committed input.
+    /// </summary>
+    private string ResolveTypedInputFromPreview(string newText)
+    {
+        if (_autofillText.Length == 0 || _autofillTyped.Length == 0)
+            return newText;
         var typed = _autofillTyped;
-        var newText = args.NewText ?? "";
-        var selectionStart = Math.Clamp(_addressBar.SelectionStart, 0, oldText.Length);
-        var selectionLength = Math.Clamp(_addressBar.SelectionLength, 0, oldText.Length - selectionStart);
-
-        if (selectionStart + selectionLength <= typed.Length)
+        var preview = _autofillText;
+        var suffix = preview[typed.Length..];
+        if (newText.StartsWith(typed, StringComparison.Ordinal))
         {
-            // The edit is inside the typed prefix. Keep it, and remove only the
-            // untouched preview suffix when present at the end.
-            var suffix = oldText[typed.Length..];
-            if (suffix.Length == 0)
-                _pendingTypedInput = newText;
-            else if (newText.EndsWith(suffix, StringComparison.Ordinal))
-                _pendingTypedInput = newText[..^suffix.Length];
-            else
-                _pendingTypedInput = typed;
-            return;
+            var tail = newText[typed.Length..];
+            // Typing over the selected suffix: the new tail is user input.
+            if (tail.Length <= suffix.Length && suffix.StartsWith(tail, StringComparison.Ordinal))
+                return newText;
+            // Selection was lost and the caret was at the end: keep only the extra text.
+            if (tail.StartsWith(suffix, StringComparison.Ordinal))
+                return typed + tail[suffix.Length..];
+            // Edit inside the preview suffix: keep the typed prefix plus inserted text.
+            var lcp = 0;
+            var maxLcp = Math.Min(newText.Length, preview.Length);
+            while (lcp < maxLcp && newText[lcp] == preview[lcp])
+                lcp++;
+            var lcs = 0;
+            while (lcs < newText.Length - lcp && lcs < preview.Length - lcp &&
+                   newText[newText.Length - 1 - lcs] == preview[preview.Length - 1 - lcs])
+                lcs++;
+            var insertedLength = newText.Length - lcp - lcs;
+            var inserted = insertedLength > 0 ? newText.Substring(lcp, insertedLength) : "";
+            var keep = Math.Min(lcp, typed.Length);
+            return typed[..keep] + inserted;
         }
-
-        // The edit is in the preview suffix. Discard the whole suffix and keep
-        // the typed prefix plus only the text the user just entered.
-        var insertedLength = newText.Length - (oldText.Length - selectionLength);
-        if (insertedLength < 0)
-        {
-            // Backspace/Delete with no selection inside the preview.
-            _pendingTypedInput = typed;
-            return;
-        }
-        var insertStart = Math.Min(selectionStart, newText.Length);
-        insertedLength = Math.Min(insertedLength, newText.Length - insertStart);
-        var inserted = newText.Substring(insertStart, insertedLength);
-        var keep = Math.Min(selectionStart, typed.Length);
-        _pendingTypedInput = typed[..keep] + inserted;
+        // The user edited the typed prefix itself.
+        if (suffix.Length > 0 &&
+            newText.Length >= suffix.Length &&
+            newText.EndsWith(suffix, StringComparison.Ordinal))
+            return newText[..^suffix.Length];
+        return newText;
     }
 
     private void OnAddressBarPreviewKeyDown(object sender, KeyRoutedEventArgs e)
